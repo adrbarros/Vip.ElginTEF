@@ -116,6 +116,9 @@ tef.OnReceberInformacao += (s, e) =>
     else
         coleta = SolicitarDigitacao(e.TipoInformacao, e.MensagemUsuario);
 
+    // null = operador cancelou (a lib envia "9" e a operação é cancelada);
+    // ""   = operador confirmou resposta vazia. Só é aceita no ID do terminal (palavra-chave "terminal", na ativação);
+    //        nas demais perguntas, vazio também cancela a coleta.
     tef.InformacaoColeta = coleta; // fluxo interno consome na próxima iteração
 };
 
@@ -299,7 +302,7 @@ dotnet build ./src/Vip.ElginTEF.sln -c Release   # restaura os pacotes e compila
 
 **Fluxo e coleta:**
 - Cada operação cria um `TefService` próprio, como num PDV real, e roda em `Task.Run`, sem travar a tela.
-- As coletas pedidas pela DLL (`OnReceberInformacao`) abrem o diálogo `frmColetarInformacao`, que mostra uma lista de opções ou um campo de digitação. Esc cancela a coleta.
+- As coletas pedidas pela DLL (`OnReceberInformacao`) abrem o diálogo `frmColetarInformacao`, que mostra uma lista de opções ou um campo de digitação. Enter confirma (no campo de digitação, também vazio, como o ID do terminal na ativação); Esc cancela a coleta.
 
 ## Build da biblioteca
 

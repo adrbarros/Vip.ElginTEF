@@ -123,10 +123,10 @@ Só ocorre quando a DLL envia `automacao_coleta_opcao` ou `automacao_coleta_tipo
 | `transacao_data` | `DataTransacao` (`dd/MM/yyyy`) ou evento |
 | `transacao_nsu`, `nsutransacao` | `NsuTransacao` ou evento |
 | `transacao_valor`, `valortotal` | `ValorTransacaoFormatado` (do ADM) ou evento |
-| `terminal` | sempre evento |
-| demais | evento; resposta vazia → `ColetaRetorno = "9"` (aborta) |
+| `terminal` | sempre evento; `""` é enviado como resposta vazia (ID do terminal em branco na ativação); `null` → `ColetaRetorno = "9"` |
+| demais | evento; `null` ou `""` → `ColetaRetorno = "9"` (aborta) |
 
-"Evento" = `OnReceberInformacao` é disparado e o valor lido em seguida de `InformacaoColeta`.
+"Evento" = `OnReceberInformacao` é disparado e o valor lido em seguida de `InformacaoColeta`. Nas linhas com "ou evento", o evento só ocorre quando o dado não veio do request; a resposta segue a regra de "demais". Contrato de `InformacaoColeta`: `null` = operador cancelou; `""` = resposta vazia confirmada (só aceita em `terminal`).
 
 ### Contrato JSON com a DLL **[oficial]**
 

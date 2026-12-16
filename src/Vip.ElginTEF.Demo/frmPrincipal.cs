@@ -174,11 +174,13 @@ namespace Vip.ElginTEF.Demo
         private void TefService_OnReceberInformacao(object sender, ReceberInformacaoEventArgs e)
         {
             // Contrato da lib: InformacaoColeta precisa estar preenchida quando o handler retornar (Invoke síncrono).
-            var resposta = "";
+            // null = operador cancelou; "" = confirmou resposta vazia.
+            string resposta = null;
             Invoke(new Action(() => resposta = frmColetarInformacao.Coletar(this, e)));
             ((TefService) sender).InformacaoColeta = resposta;
 
-            Registrar("Coleta", $"{e.MensagemUsuario.TrimVip()} → {(resposta.IsNullOrEmpty() ? "cancelada" : resposta)}");
+            var descricao = resposta == null ? "cancelada" : resposta.Length == 0 ? "(vazio)" : resposta;
+            Registrar("Coleta", $"{e.MensagemUsuario.TrimVip()} → {descricao}");
         }
 
         private void TefService_OnExibirQrCodePix(object sender, ExibirQrCodePixEventArgs e)

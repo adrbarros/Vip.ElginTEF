@@ -135,6 +135,11 @@ namespace Vip.ElginTEF
             }
         }
 
+        /// <summary>
+        ///     Resposta do operador à coleta de <see cref="OnReceberInformacao" />, atribuída pelo handler antes de retornar.
+        ///     <c>null</c> indica que o operador cancelou a pergunta; <c>""</c>, que confirmou uma resposta vazia. Só a
+        ///     palavra-chave <c>terminal</c> aceita resposta vazia; nas demais perguntas, vazio também cancela a coleta.
+        /// </summary>
         public string InformacaoColeta { get; set; }
 
         #endregion
@@ -592,11 +597,13 @@ namespace Vip.ElginTEF
             {
                 var args = ReceberInformacaoEventArgs.Novo(tipoFluxo, command.Tef.ObterListaOpcao(), command.Tef.TipoInformacao, command.Tef.MensagemResultado);
 
-                // Pergunta ao operador; resposta vazia (diálogo cancelado) cancela a coleta enviando "9" à DLL (protocolo Elgin)
-                string ColetarDoOperador()
+                // Pergunta ao operador; null (cancelou) ou vazio cancela a coleta enviando "9" à DLL (protocolo Elgin).
+                // Com aceitaVazio, só null cancela: "" é enviado como resposta vazia confirmada.
+                string ColetarDoOperador(bool aceitaVazio = false)
                 {
                     var informacao = ObterInformacaoColeta(args);
-                    if (informacao.IsNullOrEmpty()) fluxo.ColetaRetorno = _coletaCancelar;
+                    var cancelou = aceitaVazio ? informacao == null : informacao.IsNullOrEmpty();
+                    if (cancelou) fluxo.ColetaRetorno = _coletaCancelar;
                     return informacao;
                 }
 
@@ -623,6 +630,10 @@ namespace Vip.ElginTEF
                     case "transacao_valor":
                     case "valortotal":
                         fluxo.ColetaInformacao = _valorTransacao.IsNotNullOrEmpty() ? _valorTransacao : ColetarDoOperador();
+                        break;
+                    case "terminal":
+                        // Na ativação, a Elgin orienta deixar o ID do terminal vazio e teclar Enter
+                        fluxo.ColetaInformacao = ColetarDoOperador(aceitaVazio: true);
                         break;
                     default:
                         fluxo.ColetaInformacao = ColetarDoOperador();

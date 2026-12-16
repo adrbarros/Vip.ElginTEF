@@ -9,14 +9,15 @@ namespace Vip.ElginTEF.Demo
 {
     /// <summary>
     ///     Diálogo único de coleta do TEF: lista de opções quando <see cref="ReceberInformacaoEventArgs.SeEsperaOpcoes" />,
-    ///     caixa de texto caso contrário. Enter confirma; Esc ou fechar devolve vazio (a lib cancela a coleta).
+    ///     caixa de texto caso contrário. Enter confirma (na caixa de texto, também vazia: devolve ""); Esc ou fechar devolve
+    ///     null (a lib cancela a coleta).
     /// </summary>
     public partial class frmColetarInformacao : Form
     {
         #region Propriedades
 
         private readonly ReceberInformacaoEventArgs _informacao;
-        private string _resposta = "";
+        private string _resposta;
 
         #endregion
 
@@ -55,8 +56,9 @@ namespace Vip.ElginTEF.Demo
 
         private void btnConfirmar_Click(object sender, EventArgs e)
         {
-            var valor = _informacao.SeEsperaOpcoes ? ltbOpcoes.SelectedItem?.ToString().TrimVip() : txtInformacao.Text.TrimVip();
-            if (valor.IsNullOrEmpty()) return;
+            // Lista exige uma opção; texto vazio é resposta válida (ex.: ID do terminal na ativação)
+            var valor = _informacao.SeEsperaOpcoes ? ltbOpcoes.SelectedItem?.ToString().TrimVip() : txtInformacao.Text.TrimVip() ?? "";
+            if (_informacao.SeEsperaOpcoes && valor.IsNullOrEmpty()) return;
 
             _resposta = valor;
             DialogResult = DialogResult.OK;
