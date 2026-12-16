@@ -38,7 +38,8 @@ dotnet build ./src/Vip.ElginTEF.sln -c Release                         # lib + D
 - Não há projeto de testes, lint, analyzers ou `.editorconfig`. Uma mudança na lib está validada quando compila sem erros e sem warnings novos. O único warning esperado é o do `ExtraConstraints.Fody` sem `PrivateAssets`.
 - Comportamento do fluxo TEF só é verificável manualmente: Demo + DLL de homologação + ElginTef Client/PINPad. Ao reportar, diga explicitamente o que **não** foi testado em runtime.
 - `bin/` e `obj/` são ignorados pelo git. O restore de todos os pacotes é automático no `dotnet build` (não há mais `packages.config`).
-- CI (`.github/workflows/nuget.yml`): disparo manual, Ubuntu, .NET 7.0.x, só a lib, versão `1.0.$GITHUB_RUN_NUMBER[-beta]`, push no nuget.org. Não há CI em push/PR.
+- O repositório principal é o Gitea self-hosted (`origin`). O GitHub é espelho usado apenas para publicar no NuGet.org.
+- Publicação: `.github/workflows/nuget.yml` (GitHub Actions, manual, Trusted Publishing via `NuGet/login@v1`, segredo `NUGET_USER`, .NET 9.0.x, só a lib, versão `1.0.<run>[-beta]`). Não há CI em push/PR. Detalhes em `docs/DEVELOPMENT.md`.
 
 ## Arquitetura em uma tela
 

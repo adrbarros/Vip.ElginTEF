@@ -309,7 +309,7 @@ dotnet build   ./src/Vip.ElginTEF/Vip.ElginTEF.csproj -c Release
 dotnet pack    ./src/Vip.ElginTEF/Vip.ElginTEF.csproj -c Release -p:Version=1.0.<n>
 ```
 
-CI (`.github/workflows/nuget.yml`) compila apenas a lib no Ubuntu (`dotnet 7.0.x`) e publica no NuGet com versão `1.0.$GITHUB_RUN_NUMBER[-beta]`.
+A publicação no NuGet.org é feita pelo workflow manual `.github/workflows/nuget.yml`, executado no espelho do GitHub com Trusted Publishing: compila apenas a lib (`dotnet 9.0.x`) e gera a versão `1.0.<número da execução>[-beta]`. O desenvolvimento acontece no Gitea interno; o GitHub é espelho. Detalhes em [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 
 ## Estrutura
 

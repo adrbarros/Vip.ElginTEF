@@ -7,7 +7,7 @@
 | Item | Lib (`Vip.ElginTEF`) | Demo (`Vip.ElginTEF.Demo`) |
 |---|---|---|
 | SO | qualquer (build) | Windows |
-| SDK | .NET SDK (CI usa 7.0.x; local validado com 10.0.403) | .NET SDK (SDK-style `net48`; reference assemblies via pacote) ou Visual Studio |
+| SDK | .NET SDK (publicação usa 9.0.x; local validado com 10.0.403) | .NET SDK (SDK-style `net48`; reference assemblies via pacote) ou Visual Studio |
 | Pacotes | `PackageReference` (restore normal) | `PackageReference` (restore normal): `Vip.Extensions`, `System.Resources.Extensions`, `Microsoft.NETFramework.ReferenceAssemblies` |
 | Runtime | — | Processo **x86**; DLL TEF da Elgin (instalação `C:\Elgin\TEF` ou ao lado do `.exe`) e ElginTef Client ativo |
 
@@ -28,7 +28,7 @@ dotnet build ./src/Vip.ElginTEF.sln -c Release
 - Warning esperado na lib: `Fody: The package reference for ExtraConstraints.Fody does not contain PrivateAssets='All'` (ver TECHNICAL_DEBT).
 - Saída da Demo: `src/Vip.ElginTEF.Demo/bin/<Config>/net48/Vip.ElginTEF.Demo.exe` (x86).
 
-## Empacotamento e publicação
+## Empacotamento
 
 ```powershell
 dotnet pack ./src/Vip.ElginTEF/Vip.ElginTEF.csproj -c Release -p:Version=1.0.<n>
@@ -36,12 +36,30 @@ dotnet pack ./src/Vip.ElginTEF/Vip.ElginTEF.csproj -c Release -p:Version=1.0.<n>
 
 - Metadados do pacote ficam no `Vip.ElginTEF.csproj` (`Title`, `Description`, `PackageTags`, `RepositoryUrl`, ...). Não há `README` nem XML docs no pacote.
 - Dependências publicadas: `Newtonsoft.Json 13.0.3` e `ExtraConstraints.Fody 1.14.0`.
-- Publicação oficial: workflow manual `.github/workflows/nuget.yml` (`workflow_dispatch`).
-  - Ubuntu, `actions/setup-dotnet@v3` com `7.0.x`.
-  - Compila e empacota **somente** a lib.
-  - Versão `1.0.${GITHUB_RUN_NUMBER}` + sufixo opcional informado no input `typeBuild` (ex.: `-beta`).
-  - Push para nuget.org com o secret `NUGET_TOKEN`.
-  - Não há CI de build/validação em push ou PR.
+
+## Repositórios, CI e publicação
+
+- **Repositório principal:** Gitea self-hosted (`origin` = `ssh://git@dev.vipsolucoes.com:3022/vipsolucoes/vip-elgintef.git`). É onde o desenvolvimento acontece.
+- **GitHub (`github.com/leandrovip/Vip.ElginTEF`):** espelho do Gitea (push mirror configurado no próprio Gitea), usado apenas para executar a publicação no NuGet.org. As URLs públicas (`PackageProjectUrl`/`RepositoryUrl` do `.csproj` e os badges do README) continuam apontando para o GitHub, que é o endereço público.
+- **CI:** não há workflow de build/validação em push ou PR. Só existe o workflow de publicação.
+
+### Publicação no NuGet.org
+
+Workflow `.github/workflows/nuget.yml`, disparado manualmente no GitHub (`workflow_dispatch`) com um campo opcional `typeBuild` (ex.: `-beta`). Antes de disparar, confirme que o espelho do GitHub está sincronizado com o Gitea.
+
+Passos:
+1. checkout;
+2. define `VERSION_PROJECT = 1.0.<número da execução>` via `$GITHUB_ENV`;
+3. `actions/setup-dotnet@v4` com `9.0.x`;
+4. `dotnet build` **somente da lib**, com `-p:Version=$VERSION_PROJECT`. A Demo é WinForms/net48 e não há testes;
+5. `dotnet pack` com `-p:Version=$VERSION_PROJECT<typeBuild>`;
+6. login no NuGet.org via **Trusted Publishing** (`NuGet/login@v1`, OIDC);
+7. `dotnet nuget push` com a chave temporária devolvida pelo login.
+
+Configuração necessária, feita uma vez:
+- **No NuGet.org** (conta dona do pacote → *Trusted Publishing*): política para o repositório `leandrovip/Vip.ElginTEF`, arquivo de workflow `nuget.yml`.
+- **No GitHub:** segredo `NUGET_USER` com o **nome de usuário** do NuGet.org (perfil, não e-mail).
+- **Limpeza:** o segredo antigo `NUGET_TOKEN` não é mais usado e pode ser removido, assim como a chave de API correspondente no NuGet.org.
 
 ## Execução manual (Demo)
 
@@ -66,5 +84,6 @@ dotnet pack ./src/Vip.ElginTEF/Vip.ElginTEF.csproj -c Release -p:Version=1.0.<n>
 
 ## Fluxo de trabalho Git
 
+- Remote `origin` = Gitea (ver "Repositórios, CI e publicação"). O GitHub não é remote local; é sincronizado pelo espelho do Gitea.
 - Branch principal: `master`. Trabalho em branches `feat/*` / `fix/*`.
 - Commits recentes seguem *Conventional Commits* em português (`fix: ...`, `perf: ...`, `docs: ...`, `feat: ...`). Commits antigos usam frases livres em português.

@@ -230,13 +230,9 @@
 
 ### TD-18 — Build, CI e empacotamento [código]
 - `.gitignore` contém 51 linhas de marcadores de conflito não resolvidos (`<<<<<<< HEAD` / `=======` / `>>>>>>>`).
-- `nuget.yml`:
-  - usa `::set-env` com `ACTIONS_ALLOW_UNSECURE_COMMANDS: true` (depreciado);
-  - `DOTNET_CLI_TELEMETRY_OPTOUT: false` contradiz o comentário "Disable";
-  - `actions/checkout@main` não está fixado em versão;
-  - usa .NET 7.0.x (fora de suporte);
-  - o passo "Checkout branch develop" tem nome enganoso;
-  - não há build de validação em push/PR.
+- **Repositório (resolvido em 2026-12-16):** Gitea self-hosted é o principal; GitHub é espelho usado só para publicar no NuGet.org.
+- **`nuget.yml` (resolvido em 2026-12-16):** migrado para Trusted Publishing (`NuGet/login@v1`, segredo `NUGET_USER`), `$GITHUB_ENV` no lugar de `::set-env`, `actions/*@v4`, .NET 9.0.x e telemetria desligada, no mesmo padrão do `vip.fiscal`.
+- Resta: não há build de validação em push/PR (o `vip.fiscal` tem `.gitea/workflows/ci.yml` como referência).
 - `ExtraConstraints.Fody` sem `PrivateAssets="All"` vira dependência do pacote publicado (warning do Fody).
 - `PackageReleaseNotes` fixo em "Versão Inicial". O pacote não tem README nem XML docs.
 - ~~A Demo não compila com `dotnet build` e depende de `packages/` não versionado.~~ **Resolvido em 2026-12-16**: a Demo é SDK-style, x86 e usa `PackageReference`.
@@ -279,7 +275,7 @@ Recursos documentados pela Elgin que a biblioteca não expõe. Só implementar s
 | C | O que fazer ao abortar uma coleta e qual é o formato/semântica do retorno de `ConfirmarOperacaoTEF`? | **Respondida [oficial].** Abortar: enviar `automacao_coleta_retorno = "9"`. Confirmar: envelope `{codigo, mensagem, tef}`; em falha, resolver via ADM Pendências (código 2) ou `RecuperarOperacaoTEF` + `ConfirmarOperacaoTEF`. Finalizar a conexão após o fim da operação é coerente com o fluxo oficial. | TD-02, TD-03, TD-05 |
 | D | Quais aplicações consomem o pacote e quais tipos públicos "técnicos" elas usam? | **Aberta** (decisão interna). | ARCHITECTURE §8 |
 | E | Introduzir projeto de testes com ponto de injeção de `ILibrary`? | **Aberta** (decisão interna). | TD-16 |
-| F | O workflow manual `nuget.yml` continua sendo o processo oficial de release? | **Aberta** (decisão interna). | TD-18 |
+| F | O workflow manual `nuget.yml` continua sendo o processo oficial de release? | **Respondida:** sim, no espelho do GitHub, via Trusted Publishing; o Gitea é o repositório principal. | TD-18 |
 | G | Semântica pretendida de `AguardandoComando`? | **Aberta** (decisão interna; o protocolo oficial não define). | TD-09 |
 | I | De onde veio a `E1_Tef_hml.dll` de 885 KB com exports decorados (pasta `Demo/bin/Release`)? É uma distribuição nova da Elgin ou um artefato antigo/de teste? | **Aberta.** | TD-28 |
 | H | `lojista`/`lojista1#` são credenciais padrão de homologação? | **Aberta.** A documentação oficial usa `admin`/`admin` apenas como exemplo de payload. | TD-20 |
