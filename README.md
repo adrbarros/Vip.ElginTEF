@@ -18,7 +18,7 @@ Biblioteca .NET Standard 2.0 para controle e fluxo de operações **TEF Elgin / 
 
 - `RealizarPagamento` — crédito, débito, voucher, frota, private label (à vista e parcelado)
 - `RealizarPagamentoPIX` — com evento `OnExibirQrCodePix` e timeout/cancelamento
-- `RealizarAdm` — cancelamento, pendência, reimpressão, extrato (via `TipoOperacaoAdm`)
+- `RealizarAdm` — cancelamento, pendência e reimpressão (via `TipoOperacaoAdm`); `Nenhum` envia o código 0 e deixa a condução do fluxo para a DLL
 - `CancelarOperacaoTEF()` — cancela transação em andamento (principalmente PIX)
 - `ConfigurarDados()` / `ObterProdutoTEF()` / `ObterConfiguracaoTCP()`
 - Eventos para UI: `OnMensagemUsuario`, `OnMensagemRetorno`, `OnReceberInformacao`, `OnExibirQrCodePix`
@@ -27,7 +27,8 @@ Biblioteca .NET Standard 2.0 para controle e fluxo de operações **TEF Elgin / 
 
 - .NET Standard 2.0 (consumível de `net48`, `net6+`, `net8+`)
 - Windows (DLL nativa `E1_Tef01.dll` + dependências Qt5/`lib_ppelgin` fornecidas pela Elgin)
-- DLL no caminho indicado em `TefService.CaminhoLib` (padrão `.\E1_Tef01.dll`)
+- DLL no caminho indicado em `TefService.CaminhoLib` (padrão `.\E1_Tef01.dll`), que pode ser a pasta de instalação da Elgin ou a pasta do executável (ver [Localização da DLL](#localização-da-dll))
+- Processo **32 bits (x86)**: a DLL da Elgin é 32 bits
 
 ## Instalação
 
@@ -51,7 +52,7 @@ Todas as propriedades de `Configuracao` devem ser definidas **antes** de `Ativar
 | `IpClientTCP` | `127.0.0.1` | IP do Client TCP (ElginTef) |
 | `PortaClientTCP` | `60906` | Porta do Client TCP |
 | `ModeloLib` | `StdCall` | `StdCall` (padrão) ou `Cdecl` |
-| `CaminhoLib` | `.\E1_Tef01.dll` | Caminho da DLL nativa |
+| `CaminhoLib` | `.\E1_Tef01.dll` | Caminho completo da DLL (ex.: instalação Elgin `C:\Elgin\TEF\E1_Tef01.dll`) ou apenas o nome (procurado na pasta do executável) |
 | `Timeout` | `240` | Timeout em segundos (usado no PIX) |
 
 ```csharp
@@ -69,10 +70,10 @@ tef.Configuracao.IpClientTCP = "127.0.0.1";
 tef.Configuracao.PortaClientTCP = 60906;
 
 tef.ModeloLib = ModeloLib.StdCall;
-tef.CaminhoLib = @".\E1_Tef01.dll";
+tef.CaminhoLib = @"C:\Elgin\TEF\E1_Tef01.dll"; // instalação Elgin (TEF HUB); ou "E1_Tef01.dll" ao lado do .exe
 tef.Timeout = 240; // segundos, relevante para PIX
 
-tef.Ativar();                          // valida File.Exists e carrega a DLL
+tef.Ativar();                          // resolve o caminho, valida a existência e carrega a DLL
 var cfg = tef.ConfigurarDados();       // ConfigurarDadosPDV + SetClientTCP
 if (!cfg.Retorno)
     throw new Exception(cfg.Mensagem);
@@ -81,6 +82,20 @@ if (!cfg.Retorno)
 tef.Desativar();
 tef.Dispose();
 ```
+
+## Localização da DLL
+
+`Ativar()` resolve `CaminhoLib` nesta ordem:
+
+| `CaminhoLib` informado | Onde a DLL é procurada |
+|---|---|
+| Caminho completo, ex.: `C:\Elgin\TEF\E1_Tef01.dll` | Exatamente nesse caminho. As dependências da DLL (`Qt5*.dll`, `libgcc_s_dw2-1.dll`, `libstdc++-6.dll` etc.) são carregadas **da mesma pasta da DLL**, ou seja, da instalação da Elgin |
+| Apenas o nome ou caminho relativo, ex.: `E1_Tef01.dll`, `.\E1_Tef01.dll` | 1º na **pasta do executável**; 2º, por compatibilidade, no diretório de trabalho atual |
+
+- **Instalação Elgin (recomendado com o TEF HUB):** aponte para a pasta de instalação, normalmente `C:\Elgin\TEF\`. Assim a aplicação usa sempre a versão atualizada pelo mecanismo de atualização da Elgin, sem copiar DLLs para a pasta do executável.
+- **DLL junto ao executável (modo anterior):** continua funcionando sem mudança. Basta informar só o nome.
+- Se a DLL não for encontrada, `Ativar()` lança `InvalidOperationException` listando os locais verificados.
+- O arquivo `e1_tef_configs.json` é gerenciado pela própria DLL no diretório de trabalho do processo, ou no caminho da variável de ambiente `e1_tef_configfile` (ver [documentação Elgin](docs/elgin-e1-tef/04-arquivo-de-configuracao.md)).
 
 ## Eventos
 
@@ -112,7 +127,7 @@ tef.OnExibirQrCodePix += (s, e) =>
 };
 ```
 
-> **Nota WinForms/WPF:** os eventos são disparados na thread da transação (background, dentro de `Task.Run`/`ChamarFluxoPagamento`). Ao tocar controles, faça marshal:
+> **Nota WinForms/WPF:** os eventos são disparados de forma síncrona na thread que chamou a operação (normalmente o `Task.Run` do consumidor). Ao tocar controles, faça marshal:
 > ```csharp
 > tef.OnMensagemUsuario += (s, e) => {
 >     if (InvokeRequired) { BeginInvoke(new Action(() => txtLog.Text = e.Mensagem)); return; }
@@ -229,7 +244,7 @@ if (!admResp.Retorno)
 // Pendência / Reimpressão — sem dados adicionais
 var pendencia   = new AdmRequest(TipoOperacaoAdm.Pendencia, "lojista", "lojista1#");
 var reimpressao = new AdmRequest(TipoOperacaoAdm.Reimpressao, "lojista", "lojista1#");
-// TipoOperacaoAdm.Nenhum também é válido (abre menu no PINPad)
+// TipoOperacaoAdm.Nenhum também é válido (envia código 0; o fluxo segue conforme a DLL)
 
 var r2 = tef.RealizarAdm(pendencia);
 ```
@@ -251,6 +266,11 @@ var r2 = tef.RealizarAdm(pendencia);
 | 8 | Timeout | `false` |
 | 9 | Problema desconhecido | `false` |
 
+> **Importante:**
+> - Na versão atual, quando a **transação** falha, `Codigo` chega como `9` ("Problema desconhecido"). O código específico da Elgin (tabela acima) está em `response.Tef.Retorno` quando `Tef` não é nulo.
+> - Para saber se precisa confirmar, use `response.Tef.PodeConfirmar` / `PodeFinalizar`, não o `Codigo`.
+> - Detalhes em `docs/TECHNICAL_DEBT.md` (TD-25).
+
 ```csharp
 Console.WriteLine($"{resp.Codigo} - {resp.DescricaoRetorno}: {resp.Mensagem}");
 Console.WriteLine($"CNPJ: {resp.Tef.CnpjCredenciadora}"); // já sem pontuação (RemoverPontuacao chamada no PIX/Pagamento)
@@ -258,19 +278,19 @@ Console.WriteLine($"CNPJ: {resp.Tef.CnpjCredenciadora}"); // já sem pontuação
 
 ## Demo WinForms
 
-Projeto `src/Vip.ElginTEF.Demo` (`net48`, `WinExe`) — referência direta ao projeto da lib + `Vip.Extensions` vendorizado.
+Projeto `src/Vip.ElginTEF.Demo` (`net48`, `WinExe`) — referência direta ao projeto da lib + `Vip.Extensions` restaurado via `packages.config` em `packages/` (não versionado).
 
 ```powershell
-# Windows + Visual Studio / MSBuild
-dotnet build ./src/Vip.ElginTEF.sln -c Release
-# ou
+# Windows + MSBuild do Visual Studio (dotnet build da .sln NÃO compila a Demo: erro MSB3823/MSB3822 nos .resx)
+nuget restore ./src/Vip.ElginTEF.sln            # clone novo: restaura packages/
 msbuild ./src/Vip.ElginTEF.sln /p:Configuration=Release
 
 # Executável em src/Vip.ElginTEF.Demo/bin/Release/
-# Garanta que E1_Tef01.dll + Qt5*.dll + lib_ppelgin.dll estejam ao lado do .exe
+# Garanta que a DLL TEF informada no campo "Nome da DLL" (padrão E1_Tef_hml.dll) + Qt5*.dll + lib_ppelgin.dll
+# e demais dependências nativas da Elgin estejam ao lado do .exe (não são versionadas)
 ```
 
-A Demo (`frmPrincipal.cs`) demonstra todos os fluxos com `Task.Run` para não travar a UI e dialogs `frmEscolherInformacao` / `frmDigitarInformacao` para `OnReceberInformacao`.
+A Demo (`frmPrincipal.cs`) demonstra todos os fluxos (pagamento e PIX via `Task.Run` para não travar a UI; ADM roda na UI thread) e dialogs `frmEscolherInformacao` / `frmDigitarInformacao` para `OnReceberInformacao`.
 
 ## Build da biblioteca
 
@@ -299,6 +319,15 @@ src/
   Vip.ElginTEF.sln
   nuget.config                  # repositoryPath = ..\packages
 ```
+
+## Documentação técnica
+
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — componentes, fluxo da transação, contrato JSON com a DLL, threads e erros
+- [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) — build, empacotamento, publicação e teste manual
+- [`docs/CONVENTIONS.md`](docs/CONVENTIONS.md) — padrões de código do projeto
+- [`docs/TECHNICAL_DEBT.md`](docs/TECHNICAL_DEBT.md) — riscos conhecidos e pendências
+- [`docs/elgin-e1-tef/`](docs/elgin-e1-tef/README.md) — cópia da documentação oficial Elgin do E1 TEF modo DLL (protocolo, payloads, chaves e funções)
+- [`AGENTS.md`](AGENTS.md) — instruções para agentes de desenvolvimento
 
 ## Licença
 
