@@ -25,6 +25,11 @@ namespace Vip.ElginTEF.Core
                 [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
                 public static extern IntPtr LoadLibraryW(string lpszLib);
 
+                [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+                public static extern IntPtr LoadLibraryExW(string lpLibFileName, IntPtr hFile, uint dwFlags);
+
+                public const uint LOAD_WITH_ALTERED_SEARCH_PATH = 0x00000008;
+
                 [DllImport("kernel32", SetLastError = true)]
                 public static extern bool FreeLibrary(IntPtr hModule);
             }
@@ -113,7 +118,16 @@ namespace Vip.ElginTEF.Core
 
             public static IntPtr LoadLibrary(string libname)
             {
-                if (IsWindows) return Windows.LoadLibraryW(libname);
+                if (IsWindows)
+                {
+                    // Com caminho absoluto, resolve as dependências da dll a partir da própria pasta
+                    // (instalação da Elgin em pasta própria, ex.: C:\elgin\tef). O flag é indefinido para caminho relativo.
+                    if (System.IO.Path.IsPathRooted(libname))
+                        return Windows.LoadLibraryExW(libname, IntPtr.Zero, Windows.LOAD_WITH_ALTERED_SEARCH_PATH);
+
+                    return Windows.LoadLibraryW(libname);
+                }
+
                 return IsOSX ? OSX.dlopen(libname, 1) : Linux.dlopen(libname, 1);
             }
 

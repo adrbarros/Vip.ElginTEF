@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -118,6 +119,10 @@ namespace Vip.ElginTEF
             }
         }
 
+        /// <summary>
+        ///     Caminho da dll do TEF. Caminho absoluto é usado como informado; apenas o nome ou caminho relativo é
+        ///     procurado na pasta do executável e, por compatibilidade, no diretório de trabalho atual.
+        /// </summary>
         public string CaminhoLib
         {
             get => _caminhoLib;
@@ -136,12 +141,19 @@ namespace Vip.ElginTEF
 
         public void Ativar()
         {
-            Guard.Against(!File.Exists(_caminhoLib), $"Arquivo {_caminhoLib} não encontrado");
+            var caminhoResolvido = ResolverCaminhoLib(out var locaisVerificados);
+            Guard.Against(caminhoResolvido == null,
+                $"Arquivo {_caminhoLib} não encontrado. Locais verificados: {string.Join("; ", locaisVerificados)}");
 
-            _library = Manager.GetLibrary(_modeloLib, Configuracao, _caminhoLib, Encoding.UTF8);
+            _library = Manager.GetLibrary(_modeloLib, Configuracao, caminhoResolvido, Encoding.UTF8);
             Ativo = true;
         }
 
+        /// <summary>
+        ///     Resolve o caminho da dll: caminho absoluto é usado como informado; nome ou caminho relativo é procurado
+        ///     primeiro na pasta do executável e, por compatibilidade, no diretório de trabalho atual.
+        /// </summary>
+        /// <returns>Caminho completo do arquivo ou null quando não encontrado.</returns>
         public void Desativar()
         {
             if (_library != null)
@@ -377,6 +389,37 @@ namespace Vip.ElginTEF
         #endregion
 
         #region Métodos Privados
+
+        private string ResolverCaminhoLib(out List<string> locaisVerificados)
+        {
+            locaisVerificados = new List<string>();
+            if (string.IsNullOrWhiteSpace(_caminhoLib)) return null;
+
+            try
+            {
+                if (Path.IsPathRooted(_caminhoLib))
+                {
+                    var absoluto = Path.GetFullPath(_caminhoLib);
+                    locaisVerificados.Add(absoluto);
+                    return File.Exists(absoluto) ? absoluto : null;
+                }
+
+                var naPastaExecutavel = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, _caminhoLib));
+                locaisVerificados.Add(naPastaExecutavel);
+                if (File.Exists(naPastaExecutavel)) return naPastaExecutavel;
+
+                var noDiretorioTrabalho = Path.GetFullPath(_caminhoLib);
+                if (!locaisVerificados.Contains(noDiretorioTrabalho)) locaisVerificados.Add(noDiretorioTrabalho);
+
+                return File.Exists(noDiretorioTrabalho) ? noDiretorioTrabalho : null;
+            }
+            catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException)
+            {
+                // Caminho inválido: tratado como arquivo não encontrado (comportamento anterior de File.Exists)
+                if (locaisVerificados.Count == 0) locaisVerificados.Add(_caminhoLib);
+                return null;
+            }
+        }
 
         private string ConfirmarOperacaoTEF(string sequencial, TipoAcao tipoAcao)
         {

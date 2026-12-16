@@ -277,7 +277,7 @@ namespace Vip.ElginTEF.Demo
             tef.Configuracao.IpClientTCP = "127.0.0.1";
             tef.Configuracao.PortaClientTCP = 60906;
             tef.ModeloLib = ModeloLib.StdCall;
-            tef.CaminhoLib = $@".\{txtNomeDll.Text}";
+            tef.CaminhoLib = txtNomeDll.Text;
             //tef.Timeout = 30;
 
             tef.Ativar();
