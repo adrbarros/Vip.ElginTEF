@@ -89,7 +89,9 @@ ChamarFluxoPagamento(tipoFluxo, codigoOperacao, fluxoRequest[, ctsToken])   ← 
     PIX e resposta contém "QRCODE" → OnExibirQrCodePix
     resposta nula ou ColetaRetorno=="9" → sai
     próximo fluxoRequest = ObterNovoFluxoRequest(resposta)   ← preenche automático ou OnReceberInformacao
-    próximo nulo ou "9" → sai (sem enviar o "9" à DLL; ver TECHNICAL_DEBT)
+    próximo nulo → sai; próximo com "9" (operador recusou a coleta) → é enviado na volta seguinte
+    após enviar "9": sai se a coleta encerrou (tef ausente, tef.retorno presente ou coleta_retorno ≠ "0");
+                     senão reenvia "9" sem nova coleta (máx. 3 envios)
   última resposta → BaseResponse<TransacaoResponse>
 Tef.Retorno == "0" (PodeConfirmar) → ConfirmarOperacaoTEF(sequencial, Confirmar=1)
 FinalizarOperacaoTEF(1)        ← ao final do loop, inclusive com erro de negócio; NÃO é chamado se a
@@ -214,8 +216,8 @@ Comparação entre o fluxo de referência da Elgin (`elgin-e1-tef/06-descricao-c
 | Iniciar | `IniciarOperacaoTEF`; erro se `tef.retorno` nulo ou ≠ 1 | Checa só `codigo` (0/1) | Divergente (TD-27) |
 | Sequencial | Incrementar o `tef.sequencial` devolvido antes de `Realizar*(…, true)` | Usa o mesmo valor, sem incremento | Divergente, a confirmar (TD-27) |
 | Payload inicial | Opcional; `valorTotal` > 0 quando informado | Envia `""` se valor ≤ 0 | Divergente (TD-21) |
-| Fim da coleta | `tef.retorno` presente ou `automacao_coleta_retorno` ≠ 0 | `automacao_coleta_retorno` nulo ou `"9"` | Divergente (TD-23) |
-| Cancelar coleta | Enviar `automacao_coleta_retorno = 9` | Envia no cancelamento manual/timeout; **não** envia quando o operador deixa a coleta vazia | Parcial (TD-05) |
+| Fim da coleta | `tef.retorno` presente ou `automacao_coleta_retorno` ≠ 0 | `automacao_coleta_retorno` nulo ou `"9"`; após envio de cancelamento, usa o critério oficial | Parcial (TD-23) |
+| Cancelar coleta | Enviar `automacao_coleta_retorno = 9` | Envia em todos os casos (recusa da coleta, cancelamento manual, timeout) e encerra pelo critério oficial | Aderente; validado em homologação (TD-05) |
 | Dado a coletar | `automacao_coleta_tipo` presente → enviar `automacao_coleta_informacao`; opções via `automacao_coleta_opcao` | Igual, mais preenchimento automático por palavra-chave | Aderente (sem máscara/oculto: TD-26) |
 | Verificar retorno | `tef.retorno` 0/1 = sucesso; demais = erro | `PodeConfirmar`/`PodeFinalizar`/`HouveErro`, mas o código de erro é perdido em `BaseResponse.Codigo` | Parcial (TD-25) |
 | Confirmar | `ConfirmarOperacaoTEF(sequencial, 1)` se `retorno = 0`; checar o retorno | Chama corretamente; ignora o retorno | Divergente (TD-03) |

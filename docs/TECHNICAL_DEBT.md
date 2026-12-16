@@ -59,8 +59,14 @@
 - **Impacto:** dado de uma operação anterior pode responder a uma coleta da operação atual. Exemplo: o valor de um cancelamento ADM respondendo `valortotal` num pagamento posterior.
 - **Abordagem:** zerar todos esses campos no início de cada operação e atribuir `InformacaoColeta = null` antes do `Raise`.
 
-### TD-05 — Saída do loop sem avisar a DLL quando a coleta é abortada [código] [oficial]
-- **Onde:** `TefService.ChamarFluxoPagamento` (L438–443).
+### TD-05 — Saída do loop sem avisar a DLL quando a coleta é abortada [código] [oficial] — **corrigido e validado em homologação em 2026-12-16**
+- **Correção:**
+  - A coleta recusada pelo operador (`ColetaRetorno = "9"`) agora é **enviada** à DLL na próxima iteração.
+  - Depois de qualquer envio de `"9"` (recusa, `CancelarOperacaoTEF` ou timeout), o loop sai quando a coleta termina pelo critério oficial (`tef` ausente, `tef.retorno` presente ou `automacao_coleta_retorno` ≠ `"0"`).
+  - Se a DLL ainda pedir dados, o `"9"` é reenviado sem abrir nova coleta, com no máximo 3 envios.
+  - O critério de fim do TD-23 passou a ser aplicado após o cancelamento; o caminho normal segue como antes.
+  - Em 2026-12-16, o teste em homologação (ADM "Nenhum", cancelando a coleta "Data Transacao Original") mostrou que só o ramo `default` de `ObterNovoFluxoRequest` transformava resposta vazia em `"9"`. As palavras-chave `transacao_data`, `transacao_nsu`, `transacao_valor` e `terminal` enviavam o campo vazio com `"0"`, e a DLL encerrava com "Informação não coletada". Agora toda pergunta ao operador passa pela função local `ColetarDoOperador`: resposta vazia gera `"9"`.
+- **Onde (antes da correção):** `TefService.ChamarFluxoPagamento` (L438–443).
 - **Problema:** quando `ObterNovoFluxoRequest` devolve `ColetaRetorno = "9"` (operador não informou dado), o loop faz `break` **sem enviar** o `"9"` à DLL. No cancelamento manual/timeout, o `"9"` é enviado. A última resposta, que era um pedido de coleta, é desserializada como `TransacaoResponse`.
 - **Evidência oficial:** "caso o usuário queira cancelar a operação, apenas alterar o valor da chave `automacao_coleta_retorno` para '9'" e enviar o payload na próxima chamada da função da operação (`06-descricao-completa-fluxo.md` §2.2.3.4–5; `02-api.md`: "se 9, indica que a coleta / operação deve ser cancelada").
 - **Impacto:** a DLL não recebe o cancelamento da coleta e o resultado final entregue ao consumidor é um pedido de coleta, não um resultado de transação.
@@ -80,6 +86,7 @@
   - Erros de coleta diferentes de `9` geram uma chamada extra com payload inválido.
   - Se a mensagem final trouxer `retorno` junto com `automacao_coleta_retorno = "0"`, o loop chamaria a DLL de novo após o término. **[a confirmar]** em homologação; o uso atual sugere que a mensagem final vem sem as chaves de coleta.
 - **Abordagem:** encerrar o loop quando `tef.retorno` estiver presente ou `automacao_coleta_retorno != "0"`. No payload, enviar sempre `"0"` ou `"9"`, nunca ecoar o código recebido.
+- **Parcial (2026-12-16):** `FluxoResponse` agora mapeia `retorno`, e o critério oficial (`TefService.ColetaEncerrada`) é usado após o envio de cancelamento (TD-05). No caminho normal da coleta ainda não é aplicado.
 
 ### TD-27 — Verificações e sequencial do fluxograma oficial não seguidos [código] [oficial] [a confirmar]
 - **Oficial (fluxograma; `08-fluxograma-transcricao.md`, conferido na imagem original):**
@@ -132,9 +139,11 @@
 - **Impacto:** a flag fica `true` só até a primeira resposta do loop, e `AguardandoComandoChanged` não reflete "transação em andamento".
 - **Abordagem:** definir a semântica desejada (pendência G) antes de alterar.
 
-### TD-10 — Mensagem de cancelamento sempre fala em "limite de tempo" [código]
-- **Onde:** `ChamarFluxoPagamento` L418. A mesma mensagem é usada para `CancelarOperacaoTEF()` manual.
-- **Abordagem:** diferenciar timeout (`cancellationToken`) de cancelamento manual (`_cancelarTransacao`).
+### TD-10 — Mensagem de cancelamento sempre fala em "limite de tempo" — **resolvido em 2026-12-16**
+- O texto de `OnMensagemUsuario` agora depende da origem do cancelamento:
+  - `CancelarOperacaoTEF()`: "Transação cancelada pelo operador";
+  - timeout do PIX: "Transação cancelada por limite de tempo";
+  - coleta recusada no diálogo: "Operação cancelada pelo operador".
 
 ### TD-11 — Valor monetário depende da cultura corrente [código]
 - **Onde:** `PagamentoRequest.ValorTotalFormatado`, `AdmRequest.ValorTransacaoFormatado` e `TefService` L266: `ToString("N").OnlyNumbers()`.
