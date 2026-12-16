@@ -11,7 +11,8 @@
 
 ## Alta
 
-### TD-01 — Erro de início de pagamento/PIX pode retornar `Retorno == true` [código] [oficial]
+### TD-01 — Erro de início de pagamento/PIX pode retornar `Retorno == true` [código] [oficial] — **resolvido em 2026-12-16**
+- **Resolvido:** o código do erro agora usa `ToInt(9)`, então `null` não vira mais 0/`Retorno == true`. A falha de `IniciarOperacao` com `tef` nulo é tratada e a mensagem inclui o texto da DLL.
 - **Onde:** `TefService.RealizarPagamento` (L217–225) e `RealizarPagamentoPIX` (L271–279).
 - **Problema:**
   - Quando a primeira resposta da DLL não traz `automacao_coleta_retorno`, o código monta o erro com `ColetaRetorno.ToInt()` sem valor padrão.
@@ -21,7 +22,8 @@
 - **Impacto:** o consumidor interpreta uma falha como sucesso e, ao acessar `response.Tef`, recebe `NullReferenceException`. A Demo antiga fazia exatamente isso. A atual trata `Tef` nulo, mas exibe o resultado como sucesso.
 - **Abordagem:** usar `ToInt(9)` como já faz `RealizarAdm` (L341). Revisar todos os `SetarErro` com código derivado.
 
-### TD-02 — Null-safety incompleta nos caminhos de erro das operações [código] [oficial]
+### TD-02 — Null-safety incompleta nos caminhos de erro das operações [código] [oficial] — **resolvido em 2026-12-16**
+- **Resolvido:** os três `Realizar*` ficaram null-safe. Depois de um `IniciarOperacao` bem-sucedido, o restante roda em `try/finally`, que finaliza sempre: inclusive com o 1º retorno `"9"` e com exceções de handlers do consumidor, que continuam subindo. `ChamarFluxoPagamento` também reseta o estado num `finally`. No `finally`, a finalização usa `FinalizarOperacaoTEFSemExcecao`: uma falha ao finalizar é informada via `OnMensagemUsuario` e não mascara a exceção original nem descarta a resposta de uma transação já confirmada.
 - **Onde:** `TefService.cs`
   - L217/219 e L271/273: `pagamentoCommand.Tef.ColetaRetorno` sem `?.`, avaliado mesmo quando `pagamentoCommand` é nulo.
   - L334/336: `admCommand.Tef.ColetaRetorno`, sem `?.` em `Tef`. L339/341 usam `admCommand?.Tef...`, com `?.` só em `admCommand`.
@@ -49,7 +51,8 @@
 - **Impacto:** se a confirmação falhar, o PDV pode registrar como paga uma transação que ficará pendente ou será desfeita.
 - **Abordagem:** desserializar o retorno da confirmação e, em falha (`codigo != 0` ou `tef.retorno` fora de 0/1), refletir no `BaseResponse` sem mudar o contrato. Uma opção é uma propriedade nova e aditiva indicando "confirmação falhou / pendência". Documentar ao consumidor o tratamento via ADM Pendências.
 
-### TD-04 — Estado residual entre transações na mesma instância [código]
+### TD-04 — Estado residual entre transações na mesma instância [código] — **resolvido em 2026-12-16**
+- **Resolvido:** `LimparDadosOperacao()` roda no início de cada `Realizar*`. `InformacaoColeta` é zerada antes de cada `OnReceberInformacao`; sem resposta, a coleta é cancelada.
 - **Onde:** campos `_parcelasPagamento`, `_dataTransacao`, `_nsuTransacao`, `_valorTransacao` e a propriedade `InformacaoColeta` em `TefService`.
 - **Problema:**
   - `RealizarPagamento` só define `_parcelasPagamento`.
@@ -124,13 +127,15 @@
 - **Impacto:** `CustomMarshaler` só é válido para tipos de referência, então espera-se `MarshalDirectiveException` em `ObterProdutoTEF()` com `ModeloLib.Cdecl`. A Demo fixa `ModeloLib.StdCall` e por isso não exercita esse caminho. Não foi executado.
 - **Abordagem:** remover o `[return: MarshalAs(...)]` do delegate Cdecl, espelhando o StdCall.
 
-### TD-07 — `ExibirQrCodePixEventArgs.Map` pode lançar dentro do loop [código] [oficial]
+### TD-07 — `ExibirQrCodePixEventArgs.Map` pode lançar dentro do loop [código] [oficial] — **resolvido em 2026-12-16**
+- **Resolvido:** `Map` aceita entrada nula ou inválida e devolve `QrCode = null` sem lançar.
 - **Onde:** `Events/ExibirQrCodePixEventArgs.cs` L28: `if (retorno.Length > 0) qrCode = retorno[1];`.
 - **Evidência oficial:** o formato é `QRCODE;[dadosEmHexadecimal];[infoComplementaresEmBase64]`, e o índice 1 gera a imagem (`07-funcoes.md`, `RealizarPixTEF`). O índice usado está correto; falta proteção.
 - **Impacto:** `IndexOutOfRangeException` se a mensagem não tiver `;`, ou `FormatException`/`ArgumentOutOfRange` se o hex for inválido ou tiver tamanho ímpar. A exceção interrompe o PIX sem `FinalizarOperacaoTEF`.
 - **Abordagem:** `Length > 1` e conversão protegida, com `QrCode` nulo em caso de falha (a Demo já trata `QrCode` nulo).
 
-### TD-08 — `MensagemUsuarioEventArgs.Novo(null)` lança NRE [código]
+### TD-08 — `MensagemUsuarioEventArgs.Novo(null)` lança NRE [código] — **resolvido em 2026-12-16**
+- **Resolvido:** `Novo(null)` não lança.
 - **Onde:** `Events/MensagemUsuarioEventArgs.cs` L27 (`mensagem.Contains`). É chamado com `...?.Tef.MensagemResultado`, que pode ser nulo (ex.: `TefService` L228, L282, L441, L445).
 - **Abordagem:** tratar nulo antes do `Contains`. O construtor já usa `TrimVip()`, que aceita nulo.
 
@@ -176,7 +181,8 @@
 - **Impacto:** se a coleta esperar `.##`, o valor da transação a cancelar pode ser interpretado errado (ex.: `"10050"` lido como R$ 10.050,00).
 - **Abordagem:** testar cancelamento ADM em homologação deixando a DLL coletar o valor. Respeitar `automacao_coleta_mascara` quando vier (TD-26).
 
-### TD-25 — `codigo` da API e `tef.retorno` da transação são misturados [código] [oficial]
+### TD-25 — `codigo` da API e `tef.retorno` da transação são misturados [código] [oficial] — **resolvido em 2026-12-16**
+- **Resolvido pela opção A (aditiva), sem quebrar contrato. `BaseResponse.Codigo` não mudou. `TransacaoResponse` ganhou `CodigoRetorno` (int?) e `DescricaoRetorno`, que trazem o resultado real da transação. `OnMensagemRetorno` passou a exibir a mensagem da DLL (ex.:** "Sucesso") em vez de "Sucesso, confirmação necessária" em toda etapa. A tabela 0–9 foi centralizada em `BaseResponse.ObterDescricaoRetorno`.
 - **Oficial:**
   - `codigo` (int) é o resultado da **chamada da função** e está sempre presente.
   - `tef.retorno` (string) é o resultado da **transação**, com a tabela 0–9 (`07-funcoes.md`, `02-api.md`, `05-descricao-das-chaves.md`).

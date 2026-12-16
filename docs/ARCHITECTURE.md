@@ -94,8 +94,8 @@ ChamarFluxoPagamento(tipoFluxo, codigoOperacao, fluxoRequest[, ctsToken])   ← 
                      senão reenvia "9" sem nova coleta (máx. 3 envios)
   última resposta → BaseResponse<TransacaoResponse>
 Tef.Retorno == "0" (PodeConfirmar) → ConfirmarOperacaoTEF(sequencial, Confirmar=1)
-FinalizarOperacaoTEF(1)        ← ao final do loop, inclusive com erro de negócio; NÃO é chamado se a
-                                 1ª resposta trouxer ColetaRetorno "9" nem se uma exceção escapar (ver TD-02)
+FinalizarOperacaoTEF(1)        ← no finally: sempre que o IniciarOperacaoTEF teve sucesso (inclusive 1ª resposta
+                                 "9", erro de negócio e exceção de handler); nunca se o Iniciar falhou
 (pagamento e PIX) Tef.RemoverPontuacaoCnpjCredenciadora()
 ```
 
@@ -136,7 +136,7 @@ Referências: `elgin-e1-tef/02-api.md`, `05-descricao-das-chaves.md` e `07-funco
   - `codigo` é o resultado da **chamada da função** (0 = sucesso) e está sempre presente.
   - `tef` só vem **em caso de sucesso**.
   - A biblioteca mapeia o envelope em `BaseResponse`/`BaseResponse<T>` via `JsonContractResolver` (camelCase + setters privados graváveis).
-- **`tef.retorno` (string)** é o resultado da **transação**: `"0"` = sucesso com confirmação necessária, `"1"` = sucesso sem confirmação, `"2"`–`"9"` = erros (tabela em `05-descricao-das-chaves.md`). A chave fica **ausente durante a coleta**. A biblioteca mistura `codigo` com essa tabela (TD-25).
+- **`tef.retorno` (string)** é o resultado da **transação**: `"0"` = sucesso com confirmação necessária, `"1"` = sucesso sem confirmação, `"2"`–`"9"` = erros (tabela em `05-descricao-das-chaves.md`). A chave fica **ausente durante a coleta**. A biblioteca expõe esse valor em `TransacaoResponse.CodigoRetorno`/`DescricaoRetorno`. `BaseResponse.Codigo` continua sendo o resultado da chamada (TD-25).
 - **Chaves de coleta recebidas:** `automacao_coleta_retorno` (0 = segue; ≠ 0 = erro e fim), `automacao_coleta_sequencial`, `automacao_coleta_palavra_chave`, `automacao_coleta_tipo` (`*` não exibível, `A`, `D`, `N`, `X`), `automacao_coleta_opcao` (opções separadas por `;`), `automacao_coleta_mascara`, `automacao_coleta_timeout` e `mensagemResultado`. As duas penúltimas não são lidas pela biblioteca (TD-26).
 - **Chaves de coleta enviadas:** `automacao_coleta_sequencial` (eco do recebido), `automacao_coleta_retorno` (`0` continua, `9` cancela) e `automacao_coleta_informacao` (obrigatória quando veio `automacao_coleta_tipo`).
 - **Campos de `TransacaoResponse`:** lidos em camelCase (`cnpjCredenciadora`, `nsuTransacao`, `comprovanteDiferenciadoLoja`, ...). Os comprovantes usam CR/LF entre linhas.
@@ -163,7 +163,10 @@ Há duas estratégias:
    - Exceções nativas em `ExecuteMethod` são encapsuladas em `VipException` (`[HandleProcessCorruptedStateExceptions]` tem efeito apenas no .NET Framework).
 2. **Retorno tipado** para resultados de negócio: `BaseResponse.Codigo`, `Retorno` (`Codigo` 0 ou 1), `Mensagem`, `SetarErro(...)`.
    - `Codigo` recebe o `codigo` da API. Quando a transação falha, vira `9`.
-   - O código específico da transação (`tef.retorno`, tabela 0–9) só está em `response.Tef.Retorno` (TD-25). Pela intenção do código, erros de fluxo **não** lançam exceção e chegam como `Retorno == false`. Há duas exceções hoje: o TD-01 (falha de início de pagamento/PIX pode chegar com `Retorno == true`) e o TD-02 (`NullReferenceException` e exceções de handlers do consumidor podem escapar).
+   - O código específico da transação (`tef.retorno`, tabela 0–9) está em `response.Tef.CodigoRetorno`/`DescricaoRetorno` (TD-25).
+   - Erros de fluxo **não** lançam exceção e chegam como `Retorno == false`. Os caminhos de erro são null-safe (TD-01 e TD-02 resolvidos).
+   - Exceções lançadas pelos handlers do consumidor sobem, mas a operação é finalizada no `finally`.
+   - `OnMensagemRetorno` traz a mensagem da DLL de cada chamada, disparado uma vez por resposta.
 
 Não há logging. A observabilidade é feita pelos eventos `OnMensagemRetorno` (código/descrição de cada retorno da DLL), `OnMensagemUsuario` e `AguardandoComandoChanged`.
 
@@ -219,7 +222,7 @@ Comparação entre o fluxo de referência da Elgin (`elgin-e1-tef/06-descricao-c
 | Fim da coleta | `tef.retorno` presente ou `automacao_coleta_retorno` ≠ 0 | `automacao_coleta_retorno` nulo ou `"9"`; após envio de cancelamento, usa o critério oficial | Parcial (TD-23) |
 | Cancelar coleta | Enviar `automacao_coleta_retorno = 9` | Envia em todos os casos (recusa da coleta, cancelamento manual, timeout) e encerra pelo critério oficial | Aderente; validado em homologação (TD-05) |
 | Dado a coletar | `automacao_coleta_tipo` presente → enviar `automacao_coleta_informacao`; opções via `automacao_coleta_opcao` | Igual, mais preenchimento automático por palavra-chave | Aderente (sem máscara/oculto: TD-26) |
-| Verificar retorno | `tef.retorno` 0/1 = sucesso; demais = erro | `PodeConfirmar`/`PodeFinalizar`/`HouveErro`, mas o código de erro é perdido em `BaseResponse.Codigo` | Parcial (TD-25) |
+| Verificar retorno | `tef.retorno` 0/1 = sucesso; demais = erro | `PodeConfirmar`/`PodeFinalizar`/`HouveErro`; código real em `Tef.CodigoRetorno` (`BaseResponse.Codigo` vira 9 em erro) | Aderente (TD-25, opção aditiva) |
 | Confirmar | `ConfirmarOperacaoTEF(sequencial, 1)` se `retorno = 0`; checar o retorno | Chama corretamente; ignora o retorno | Divergente (TD-03) |
-| Finalizar | `FinalizarOperacaoTEF(1)`; repetir se `tef.retorno` nulo ou ≠ 1 | Chama uma vez; ignora o retorno; pulado em alguns erros | Divergente (TD-02, TD-27) |
+| Finalizar | `FinalizarOperacaoTEF(1)`; repetir se `tef.retorno` nulo ou ≠ 1 | Chama uma vez, sempre (`finally`); ignora o retorno, sem repetição | Parcial (TD-27) |
 | Recuperação | `RecuperarOperacaoTEF` + Confirmar, ou ADM Pendências (código 2, recomendado) | Só ADM Pendências (`TipoOperacaoAdm.Pendencia`) | Parcial (oportunidade) |

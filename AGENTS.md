@@ -67,14 +67,14 @@ TefService (fachada pública, síncrona)
 4. **Não chamar `FreeLibrary`.** O unload lazy em `VipSafeHandle.ReleaseHandle` é intencional (commit `a05978f`).
 5. **Contrato síncrono de coleta.** Eventos são disparados na thread da operação. O handler de `OnReceberInformacao` precisa atribuir `InformacaoColeta` antes de retornar. Não torne o disparo assíncrono.
 6. **Idioma pt-BR** em identificadores de domínio, mensagens, enums e docs, com acentuação correta nas strings.
-7. **Fluxo de dinheiro exige cuidado redobrado.** Qualquer alteração em `ChamarFluxoPagamento`, `ObterNovoFluxoRequest`, confirmação ou finalização deve preservar a chamada de `FinalizarOperacaoTEF` nos caminhos que hoje a fazem (e nunca removê-la de nenhum; ver TD-02) e ser descrita com o cenário de teste manual correspondente.
+7. **Fluxo de dinheiro exige cuidado redobrado.** Qualquer alteração em `ChamarFluxoPagamento`, `ObterNovoFluxoRequest`, confirmação ou finalização deve preservar a garantia de `FinalizarOperacaoTEF`: o `try/finally` após um `IniciarOperacao` bem-sucedido em cada `Realizar*` finaliza sempre, e nunca quando o Iniciar falhou e ser descrita com o cenário de teste manual correspondente.
 8. **Nunca versionar** DLLs nativas da Elgin, artefatos de runtime (`e1_tef_configs.json`, `currentOperation.e1`, `comprovante-*.txt`), `packages/`, `bin/` ou `obj/`.
 9. **Sem iniciativa própria** para: atualizar dependências ou versões de framework, alterar o CI ou mexer no `.gitignore`. O `.gitignore` tem marcadores de conflito não resolvidos; só limpe quando solicitado.
 
 ## Gotchas
 
 - `TefService` **não tem ponto de injeção** de `ILibrary` (`Ativar()` usa `Manager` estático e exige `File.Exists`). Testes automatizados exigem uma decisão prévia (TECHNICAL_DEBT TD-16 / pendência E).
-- `Ativar()` lança `InvalidOperationException` se a DLL não existir. Os demais usos incorretos lançam `VipException`. Erros de negócio deveriam voltar como `BaseResponse.Retorno == false`, sem exceção. Hoje há exceções a isso: TD-01 (falso `Retorno == true`) e TD-02 (NRE/exceções de handler escapam).
+- `Ativar()` lança `InvalidOperationException` se a DLL não existir. Os demais usos incorretos lançam `VipException`. Erros de negócio voltam como `BaseResponse.Retorno == false`, sem exceção. Exceções lançadas pelos handlers de eventos do consumidor sobem, mas a operação é finalizada. O motivo real da falha da transação está em `response.Tef.CodigoRetorno`/`DescricaoRetorno`, porque `BaseResponse.Codigo` vira 9 em erro de transação (TD-25, opção aditiva).
 - `Timeout` (padrão 240 s) só vale para PIX. Esse timeout e `CancelarOperacaoTEF()` são verificados apenas entre iterações do loop.
 - O `StringExtensions.ToInt` devolve o valor padrão também para `"0"`. Considere isso ao derivar códigos de retorno (TD-01).
 - Formatação de valor usa `ToString("N")` da cultura corrente (TD-11).

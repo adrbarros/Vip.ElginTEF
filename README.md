@@ -267,7 +267,7 @@ var r2 = tef.RealizarAdm(pendencia);
 | 9 | Problema desconhecido | `false` |
 
 > **Importante:**
-> - Na versão atual, quando a **transação** falha, `Codigo` chega como `9` ("Problema desconhecido"). O código específico da Elgin (tabela acima) está em `response.Tef.Retorno` quando `Tef` não é nulo.
+> - Quando a **transação** falha, `Codigo` chega como `9` ("Problema desconhecido"). O motivo real, pela tabela acima, está em `response.Tef.CodigoRetorno` e `response.Tef.DescricaoRetorno` quando `Tef` não é nulo (ex.: `3` – "Transação cancelada pelo operador").
 > - Para saber se precisa confirmar, use `response.Tef.PodeConfirmar` / `PodeFinalizar`, não o `Codigo`.
 > - Detalhes em `docs/TECHNICAL_DEBT.md` (TD-25).
 
