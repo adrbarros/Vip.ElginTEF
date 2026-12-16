@@ -31,6 +31,12 @@ internal class FluxoResponse
     [JsonProperty("sequencial")]
     public string Sequencial { get; set; }
 
+    /// <summary>
+    ///     Resultado da transação. Ausente durante a coleta; quando presente, indica que a coleta terminou.
+    /// </summary>
+    [JsonProperty("retorno")]
+    public string Retorno { get; set; }
+
     [JsonProperty("admUsuario")]
     public string Usuario { get; set; }
 

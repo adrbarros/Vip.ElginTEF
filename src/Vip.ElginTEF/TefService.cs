@@ -32,6 +32,8 @@ namespace Vip.ElginTEF
         #region Fields Request
 
         private const string _payloadVazio = "{}";
+        private const string _coletaCancelar = "9";
+        private const int _maximoEnviosCancelamento = 3;
         private int _parcelasPagamento;
         private DateTime? _dataTransacao;
         private string _nsuTransacao;
@@ -301,7 +303,9 @@ namespace Vip.ElginTEF
 
             if (response.Tef.IsNull() || response.Tef.HouveErro)
             {
-                var mensagemErro = response.Tef.MensagemResultado.Contains("QRCODE") ? "Tempo limite atingido" : response.Tef.MensagemResultado;
+                // Timeout identificado pelo próprio token: a resposta final agora é a da DLL ao cancelamento (sem "QRCODE")
+                var tempoEsgotado = cts.IsCancellationRequested || response.Tef?.MensagemResultado?.Contains("QRCODE") == true;
+                var mensagemErro = tempoEsgotado ? "Tempo limite atingido" : response.Tef?.MensagemResultado;
                 if (response.Retorno) response.SetarErro(mensagemErro);
             }
             else if (response.Tef.PodeConfirmar)
@@ -452,14 +456,21 @@ namespace Vip.ElginTEF
             _fluxoRequest = fluxoRequest;
 
             var retornoFluxo = "";
+            var enviosCancelamento = 0;
 
             while (_fluxoRequest.ColetaRetorno.IsNotNull())
             {
-                if (cancellationToken.IsCancellationRequested || _cancelarTransacao)
+                if (_fluxoRequest.ColetaRetorno != _coletaCancelar && (cancellationToken.IsCancellationRequested || _cancelarTransacao))
                 {
-                    _fluxoRequest.ColetaRetorno = "9";
-                    OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo("Transação cancelada por limite de tempo"));
+                    _fluxoRequest.ColetaRetorno = _coletaCancelar;
+                    _fluxoRequest.ColetaInformacao = null;
+                    var motivo = _cancelarTransacao ? "Transação cancelada pelo operador" : "Transação cancelada por limite de tempo";
+                    OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(motivo));
                 }
+
+                // Protocolo Elgin: o cancelamento da coleta é informado à DLL enviando automacao_coleta_retorno = "9"
+                var enviandoCancelamento = _fluxoRequest.ColetaRetorno == _coletaCancelar;
+                if (enviandoCancelamento) enviosCancelamento++;
 
                 var payload = _fluxoRequest.Serialize();
                 retornoFluxo = tipoFluxo switch
@@ -475,17 +486,30 @@ namespace Vip.ElginTEF
                 if (tipoFluxo == TipoFluxo.PagamentoPix && retornoFluxo.Contains("QRCODE"))
                     OnExibirQrCodePix.Raise(this, ExibirQrCodePixEventArgs.Map(fluxoCommand.Tef.MensagemResultado));
 
-                if (fluxoCommand.IsNull() || fluxoCommand.Tef?.ColetaRetorno == "9")
+                if (fluxoCommand.IsNull() || fluxoCommand.Tef?.ColetaRetorno == _coletaCancelar)
                     break;
 
+                if (enviandoCancelamento)
+                {
+                    // Após o "9", a coleta termina com tef.retorno ou automacao_coleta_retorno diferente de "0".
+                    // Se a DLL ainda pedir dados, reenvia o cancelamento sem abrir nova coleta, até o limite.
+                    if (ColetaEncerrada(fluxoCommand.Tef) || enviosCancelamento >= _maximoEnviosCancelamento)
+                        break;
+
+                    _fluxoRequest = new FluxoRequest {ColetaRetorno = _coletaCancelar, ColetaSequencial = fluxoCommand.Tef.ColetaSequencial.TrimVip()};
+                    continue;
+                }
+
+                // Coleta recusada pelo operador (ColetaRetorno = "9") segue para envio na próxima iteração
                 _fluxoRequest = ObterNovoFluxoRequest(fluxoCommand, tipoFluxo);
-                if (_fluxoRequest.IsNull() || _fluxoRequest.ColetaRetorno == "9")
+                if (_fluxoRequest.IsNull())
                 {
                     OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(fluxoCommand?.Tef.MensagemResultado));
                     break;
                 }
 
-                OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(fluxoCommand?.Tef.MensagemResultado));
+                var mensagem = _fluxoRequest.ColetaRetorno == _coletaCancelar ? "Operação cancelada pelo operador" : fluxoCommand?.Tef.MensagemResultado;
+                OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(mensagem));
             }
 
             AguardandoComando = false;
@@ -495,6 +519,14 @@ namespace Vip.ElginTEF
 
             var response = FinalizaComando<BaseResponse<TransacaoResponse>>(retornoFluxo);
             return response;
+        }
+
+        /// <summary>
+        ///     Indica se a DLL encerrou a coleta: tef ausente, tef.retorno presente ou automacao_coleta_retorno diferente de "0".
+        /// </summary>
+        private static bool ColetaEncerrada(FluxoResponse tef)
+        {
+            return tef.IsNull() || tef.Retorno.IsNotNullOrEmpty() || tef.ColetaRetorno.TrimVip() != "0";
         }
 
         private FluxoRequest ObterNovoFluxoRequest(BaseResponse<FluxoResponse> command, TipoFluxo tipoFluxo)
@@ -520,6 +552,15 @@ namespace Vip.ElginTEF
             if (command.Tef.ColetaOpcao.IsNotNullOrEmpty() || command.Tef.ColetaTipo.IsNotNullOrEmpty())
             {
                 var args = ReceberInformacaoEventArgs.Novo(tipoFluxo, command.Tef.ObterListaOpcao(), command.Tef.TipoInformacao, command.Tef.MensagemResultado);
+
+                // Pergunta ao operador; resposta vazia (diálogo cancelado) cancela a coleta enviando "9" à DLL (protocolo Elgin)
+                string ColetarDoOperador()
+                {
+                    var informacao = ObterInformacaoColeta(args);
+                    if (informacao.IsNullOrEmpty()) fluxo.ColetaRetorno = _coletaCancelar;
+                    return informacao;
+                }
+
                 switch (command.Tef.ColetaPalavraChave?.ToLower())
                 {
                     case "transacao_pagamento":
@@ -534,24 +575,18 @@ namespace Vip.ElginTEF
                         fluxo.ColetaInformacao = "Estabelecimento";
                         break;
                     case "transacao_data":
-                        fluxo.ColetaInformacao = _dataTransacao.HasValue ? _dataTransacao.Value.ToString("dd/MM/yyyy") : ObterInformacaoColeta(args);
+                        fluxo.ColetaInformacao = _dataTransacao.HasValue ? _dataTransacao.Value.ToString("dd/MM/yyyy") : ColetarDoOperador();
                         break;
                     case "transacao_nsu":
                     case "nsutransacao":
-                        fluxo.ColetaInformacao = _nsuTransacao.IsNotNullOrEmpty() ? _nsuTransacao : ObterInformacaoColeta(args);
+                        fluxo.ColetaInformacao = _nsuTransacao.IsNotNullOrEmpty() ? _nsuTransacao : ColetarDoOperador();
                         break;
                     case "transacao_valor":
                     case "valortotal":
-                        fluxo.ColetaInformacao = _valorTransacao.IsNotNullOrEmpty() ? _valorTransacao : ObterInformacaoColeta(args);
-                        break;
-                    case "terminal":
-                        fluxo.ColetaInformacao = ObterInformacaoColeta(args);
+                        fluxo.ColetaInformacao = _valorTransacao.IsNotNullOrEmpty() ? _valorTransacao : ColetarDoOperador();
                         break;
                     default:
-                        var informacao = ObterInformacaoColeta(args);
-                        if (informacao.IsNullOrEmpty()) fluxo.ColetaRetorno = "9";
-
-                        fluxo.ColetaInformacao = informacao;
+                        fluxo.ColetaInformacao = ColetarDoOperador();
                         break;
                 }
             }
