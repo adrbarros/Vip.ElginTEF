@@ -51,7 +51,8 @@ public class TransacaoResponse
 
     private TipoTransacao ObterTipoTransacao()
     {
-        return Transacao.ToLower() switch
+        // Transacao vem nula quando a operação não chega ao fim (ex.: coleta cancelada) -> NaoIdentificado
+        return Transacao?.ToLower() switch
         {
             "cartao vender" => TipoTransacao.Pagamento,
             "administracao cancelar" => TipoTransacao.Cancelamento,
