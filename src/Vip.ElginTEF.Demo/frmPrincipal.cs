@@ -1,6 +1,9 @@
 ﻿using System;
+using System.ComponentModel;
 using System.Drawing;
 using System.IO;
+using System.Linq;
+using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Vip.ElginTEF.Enums;
@@ -12,342 +15,494 @@ namespace Vip.ElginTEF.Demo
 {
     public partial class frmPrincipal : Form
     {
+        #region Propriedades
+
+        /// <summary>
+        ///     Serviço da operação em andamento (um por operação); nulo quando a tela está livre.
+        /// </summary>
         private TefService _tefService;
+
+        private static readonly Color CorLivre = Color.FromArgb(22, 128, 61);
+        private static readonly Color CorOcupado = Color.FromArgb(180, 100, 0);
+        private static readonly Color CorErro = Color.FromArgb(200, 30, 30);
+        private static readonly Color CorBotaoPrincipal = Color.FromArgb(0, 99, 177);
+
+        #endregion
 
         #region Construtores
 
         public frmPrincipal()
         {
             InitializeComponent();
+
+            CarregarEnum(cboTipoOperacao, TipoOperacao.CartaoCredito);
+            CarregarEnum(cboTipoOperacaoAdm, TipoOperacaoAdm.Cancelamento);
+            CarregarEnum(cboModeloLib, ModeloLib.StdCall);
+
+            ExibirConfiguracao(ConfiguracaoDemo.Carregar());
+            AtualizarEstado(false);
         }
 
         #endregion
 
-        #region Eventos
+        #region Eventos - Operações
 
-        private void btncConfigurarPdv_Click(object sender, EventArgs e)
+        private async void btnExecutarPagamento_Click(object sender, EventArgs e)
+        {
+            // valores lidos na thread da UI; o request é montado dentro do lambda, sob o try de ExecutarAsync
+            var tipo = ObterEnum<TipoOperacao>(cboTipoOperacao);
+            var valor = nudValor.Value;
+            var parcelas = (int) nudParcelas.Value;
+
+            await ExecutarAsync($"RealizarPagamento(Tipo: {cboTipoOperacao.Text}, Valor: {valor:N2}, Parcelas: {parcelas})", tef => tef.RealizarPagamento(new PagamentoRequest(tipo, valor, parcelas)));
+        }
+
+        private async void btnExecutarPix_Click(object sender, EventArgs e)
+        {
+            var valor = nudValorPix.Value;
+            await ExecutarAsync($"RealizarPagamentoPIX(Valor: {valor:N2})", tef => tef.RealizarPagamentoPIX(valor));
+        }
+
+        private async void btnExecutarAdm_Click(object sender, EventArgs e)
+        {
+            var data = dtpDataTransacao.Checked ? dtpDataTransacao.Value.Date : (DateTime?) null;
+            var valor = nudValorTransacao.Value > 0 ? nudValorTransacao.Value : (decimal?) null;
+            var nsu = txtNsuTransacao.Text.TrimVip();
+            var tipo = ObterEnum<TipoOperacaoAdm>(cboTipoOperacaoAdm);
+            var usuario = txtUsuarioAdm.Text.TrimVip();
+            var senha = txtSenhaAdm.Text;
+
+            await ExecutarAsync($"RealizarAdm(Tipo: {cboTipoOperacaoAdm.Text}, Data: {data:dd/MM/yyyy}, NSU: {nsu}, Valor: {valor:N2})",
+                tef => tef.RealizarAdm(new AdmRequest(tipo, usuario, senha, data, nsu, valor)));
+        }
+
+        private async void btnTestarConfiguracao_Click(object sender, EventArgs e)
+        {
+            await ExecutarAsync("ConfigurarDados() + ObterProdutoTEF()", tef =>
+            {
+                var response = tef.ConfigurarDados();
+                Registrar("Resultado", $"ObterProdutoTEF() = {tef.ObterProdutoTEF()}");
+                return response;
+            });
+        }
+
+        private void btnCancelar_Click(object sender, EventArgs e)
+        {
+            if (_tefService == null) return;
+
+            Registrar("Chamada", "CancelarOperacaoTEF()");
+            _tefService.CancelarOperacaoTEF();
+        }
+
+        #endregion
+
+        #region Eventos - Configuração
+
+        private void btnProcurarLib_Click(object sender, EventArgs e)
+        {
+            using (var dialogo = new OpenFileDialog())
+            {
+                dialogo.Title = "Selecione a DLL do TEF Elgin";
+                dialogo.Filter = "DLL do TEF (*.dll)|*.dll";
+                dialogo.InitialDirectory = Directory.Exists(@"C:\Elgin\TEF") ? @"C:\Elgin\TEF" : AppDomain.CurrentDomain.BaseDirectory;
+
+                if (dialogo.ShowDialog(this) == DialogResult.OK)
+                    txtCaminhoLib.Text = dialogo.FileName;
+            }
+        }
+
+        private void btnSalvarConfiguracao_Click(object sender, EventArgs e)
         {
             try
             {
-                _tefService = ObterServico();
-
-                var response = _tefService.ConfigurarDados();
-                ImprimirRetorno("Configurar PDV", response);
-
-                var responseProdutoTef = _tefService.ObterProdutoTEF();
-                ImprimirRetorno("ObterProdutoTEF", responseProdutoTef.ToString());
+                ObterConfiguracaoTela().Salvar();
+                Registrar("Resultado", $"Configuração salva em {ConfiguracaoDemo.CaminhoArquivo}");
             }
             catch (Exception exception)
             {
-                txtRetorno.Text = exception.Message;
+                Registrar("Erro", $"Não foi possível salvar a configuração: {exception.Message}");
             }
         }
 
-        private async void btnPagamentoTef_Click(object sender, EventArgs e)
+        private void txtCaminhoLib_TextChanged(object sender, EventArgs e)
         {
-            #region Validações
-
-            if (txtValorTotal.Text.IsNullOrEmpty())
-            {
-                MessageBox.Show("Informe um valor e tente novamente.");
-                return;
-            }
-
-            #endregion
-
-            ImprimirNovaChamada("PAGAMENTO");
-
-            _tefService = ObterServico();
-            _tefService.OnMensagemUsuario += ImprimirMensagemUsuario;
-            _tefService.OnReceberInformacao += EnviarInformacaoFluxo;
-
-            txtMensagemUsuario.Text = "Transação TEF iniciada";
-            txtMensagemUsuario.Refresh();
-
-            var request = new PagamentoRequest(ObterTipoOperacao(), txtValorTotal.Text.ToDecimal(), txtParcelas.Text.ToInt(1));
-            var response = await Task.Run(() => _tefService.RealizarPagamento(request));
-            if (response.IsNull() || !response.Retorno)
-            {
-                MessageBox.Show($"Houve um erro na transação!\r\nMensagem: {response?.Mensagem}");
-                return;
-            }
-
-            txtMensagemUsuario.Text = "Transação Finalizada";
-            txtMensagemUsuario.Refresh();
-
-            ImprimirRetorno("RealizarPagamento", response);
-
-            if (response.Tef.PodeConfirmar)
-            {
-                ImprimirRetorno("NomeProvedor", response.Tef.NomeProvedor);
-                ImprimirRetorno("CodigoAutorizacao", response.Tef.CodigoAutorizacao);
-                ImprimirRetorno("NsuTransacao", response.Tef.NsuTransacao);
-                ImprimirRetorno("FormaPagamento", response.Tef.FormaPagamento);
-                ImprimirRetorno("NumeroParcelas", response.Tef.NumeroParcelas);
-                ImprimirRetorno("TipoFinanciamento", response.Tef.TipoFinanciamento);
-                ImprimirRetorno("NomeBandeira", response.Tef.NomeBandeira);
-                ImprimirRetorno("TipoCartao", response.Tef.TipoCartao);
-                ImprimirRetorno("CnpjCredenciadora", response.Tef.CnpjCredenciadora);
-                ImprimirRetorno("ComprovanteUsuario", response.Tef.ComprovanteDiferenciadoPortador);
-                ImprimirRetorno("ComprovanteLoja", response.Tef.ComprovanteDiferenciadoLoja);
-            }
-
-            txtMensagemUsuario.Text = "Aguardando próxima transação";
-            txtMensagemUsuario.Refresh();
-
-            _tefService.Dispose();
-            _tefService = null;
-        }
-
-        private async void btnPagamentoPix_Click(object sender, EventArgs e)
-        {
-            #region Validações
-
-            if (txtValorPix.Text.IsNullOrEmpty())
-            {
-                MessageBox.Show("Informe um valor e tente novamente.");
-                return;
-            }
-
-            #endregion
-
-            _tefService = ObterServico();
-            _tefService.OnMensagemUsuario += ImprimirMensagemUsuario;
-            _tefService.OnReceberInformacao += EnviarInformacaoFluxo;
-            _tefService.OnExibirQrCodePix += ExibirQrCodePix;
-
-            txtMensagemUsuario.Text = "Transação PIX TEF iniciada";
-            txtMensagemUsuario.Refresh();
-
-            ImprimirNovaChamada("PAGAMENTO PIX");
-
-            var valorRequest = txtValorPix.Text.ToDecimal();
-            var response = await Task.Run(() => _tefService.RealizarPagamentoPIX(valorRequest));
-
-            if (response.IsNull() || !response.Retorno)
-            {
-                MessageBox.Show($"Houve um erro na transação!\r\nMensagem: {response?.Mensagem}");
-                txtMensagemUsuario.Text = "Aguardando próxima transação";
-                txtMensagemUsuario.Refresh();
-                ptbQrCode.Image = null;
-                ptbQrCode.Refresh();
-                return;
-            }
-
-            txtMensagemUsuario.Text = "Transação Finalizada";
-            txtMensagemUsuario.Refresh();
-
-            ImprimirRetorno("RealizarPagamento", response);
-
-            if (response.Tef.PodeConfirmar)
-            {
-                ImprimirRetorno("CodigoAutorizacao", response.Tef.CodigoAutorizacao);
-                ImprimirRetorno("NsuTransacao", response.Tef.NsuTransacao);
-                ImprimirRetorno("FormaPagamento", response.Tef.FormaPagamento);
-                ImprimirRetorno("ComprovanteUsuario", response.Tef.ComprovanteDiferenciadoPortador);
-                ImprimirRetorno("ComprovanteLoja", response.Tef.ComprovanteDiferenciadoLoja);
-            }
-
-            txtMensagemUsuario.Text = "Aguardando próxima transação";
-            txtMensagemUsuario.Refresh();
-            ptbQrCode.Image = null;
-            ptbQrCode.Refresh();
-
-            _tefService.Dispose();
-            _tefService = null;
-        }
-
-        private void btnAdministracaoTef_Click(object sender, EventArgs e)
-        {
-            _tefService = ObterServico();
-            _tefService.OnMensagemUsuario += ImprimirMensagemUsuario;
-            _tefService.OnReceberInformacao += EnviarInformacaoFluxo;
-
-            txtMensagemUsuario.Text = "Administração TEF iniciada";
-            txtMensagemUsuario.Refresh();
-
-            ImprimirNovaChamada("ADM");
-
-            var dataTransacao = txtDataTransacao.Text.IsNullOrEmpty() ? (DateTime?) null : DateTime.Parse(txtDataTransacao.Text);
-            var valorTransacao = txtValorTransacao.Text.IsNullOrEmpty() ? (decimal?) null : txtValorTransacao.Text.ToDecimal();
-            var request = new AdmRequest(ObterTipoOperacaoAdm(), "lojista", "lojista1#", dataTransacao, txtNsuTransacao.Text, valorTransacao);
-            var response = _tefService.RealizarAdm(request);
-            if (response.IsNull() || !response.Retorno)
-            {
-                MessageBox.Show($"Houve um erro na operação!\r\nMensagem: {response?.Mensagem}");
-                return;
-            }
-
-            txtMensagemUsuario.Text = "Operação Finalizada";
-            txtMensagemUsuario.Refresh();
-
-            ImprimirRetorno("RealizarAdm", response);
-
-            if (response.Tef.PodeConfirmar || response.Tef.PodeFinalizar)
-            {
-                ImprimirRetorno("CodigoAutorizacao", response?.Tef?.CodigoAutorizacao);
-                ImprimirRetorno("NsuTransacao", response?.Tef?.NsuTransacao);
-                ImprimirRetorno("NomeBandeira", response?.Tef?.NomeBandeira);
-                ImprimirRetorno("FormaPagamento", response?.Tef?.FormaPagamento);
-                ImprimirRetorno("ComprovanteUsuario", response?.Tef?.ComprovanteDiferenciadoPortador);
-                ImprimirRetorno("ComprovanteLoja", response?.Tef?.ComprovanteDiferenciadoLoja);
-            }
-
-            txtMensagemUsuario.Text = "Aguardando próxima transação";
-            txtMensagemUsuario.Refresh();
-
-            _tefService.Dispose();
-            _tefService = null;
-        }
-
-        private void EnviarInformacaoFluxo(object sender, ReceberInformacaoEventArgs e)
-        {
-            if (InvokeRequired)
-            {
-                Invoke(new Action(() => EnviarInformacaoFluxo(sender, e)));
-                return;
-            }
-
-            var informacaoRetorno = "";
-            if (e.SeEsperaOpcoes && e.Opcoes.IsNotEmpty())
-            {
-                using (var form = new frmEscolherInformacao(e.Opcoes, e.MensagemUsuario))
-                    if (form.ShowDialog() == DialogResult.OK)
-                        informacaoRetorno = form.InformacaoRetorno;
-            }
-            else
-            {
-                using (var form = new frmDigitarInformacao(e.TipoInformacao, e.MensagemUsuario))
-                    if (form.ShowDialog() == DialogResult.OK)
-                        informacaoRetorno = form.InformacaoRetorno;
-            }
-
-            ((TefService) sender).InformacaoColeta = informacaoRetorno;
-        }
-
-        private void ExibirQrCodePix(object sender, ExibirQrCodePixEventArgs e)
-        {
-            if (InvokeRequired)
-            {
-                BeginInvoke(new Action(() => ExibirQrCodePix(sender, e)));
-                return;
-            }
-
-            if (e.QrCode.IsNull()) return;
-            ptbQrCode.Image = ByteArrayToImage(e.QrCode);
-            ptbQrCode.Refresh();
-        }
-
-        private void ImprimirMensagemUsuario(object sender, MensagemUsuarioEventArgs e)
-        {
-            if (InvokeRequired)
-            {
-                BeginInvoke(new Action(() => ImprimirMensagemUsuario(sender, e)));
-                return;
-            }
-
-            txtMensagemUsuario.Text = e?.Mensagem;
-            txtMensagemUsuario.Refresh();
-        }
-
-        private void btnLimpar_Click(object sender, EventArgs e)
-        {
-            txtMensagemUsuario.Text = "";
-            txtRetorno.Text = "";
-        }
-
-        private void btnCancelarTransacao_Click(object sender, EventArgs e)
-        {
-            _tefService?.CancelarOperacaoTEF();
+            lblStatusDll.Text = $"DLL: {(txtCaminhoLib.Text.IsNullOrEmpty() ? "(não informada)" : txtCaminhoLib.Text)}";
         }
 
         #endregion
 
-        #region Métodos
+        #region Eventos - Tela
 
-        private TefService ObterServico()
+        private void btnLimparLinhaTempo_Click(object sender, EventArgs e)
         {
-            var tef = new TefService();
-
-            tef.Configuracao.TextoPinpad = "VipERP PDV";
-            tef.Configuracao.VersaoAC = "1.1.600";
-            tef.Configuracao.NomeEstabelecimento = "VIP";
-            tef.Configuracao.Loja = "001";
-            tef.Configuracao.IdentificadorPontoCaptura = "T0004";
-            tef.Configuracao.IpClientTCP = "127.0.0.1";
-            tef.Configuracao.PortaClientTCP = 60906;
-            tef.ModeloLib = ModeloLib.StdCall;
-            tef.CaminhoLib = txtNomeDll.Text;
-            //tef.Timeout = 30;
-
-            tef.Ativar();
-
-            return tef;
+            lsvLinhaTempo.Items.Clear();
         }
 
-        private TipoOperacao ObterTipoOperacao()
+        private void lsvRetorno_Resize(object sender, EventArgs e)
         {
-            if (rdbNenhum.Checked) return TipoOperacao.Nenhum;
-            if (rdbCredito.Checked) return TipoOperacao.CartaoCredito;
-            if (rdbDebito.Checked) return TipoOperacao.CartaoDebito;
-            if (rdbVoucher.Checked) return TipoOperacao.Voucher;
-            if (rdbFrota.Checked) return TipoOperacao.Frota;
-            if (rdbPrivateLabel.Checked) return TipoOperacao.PrivateLabel;
-
-            return TipoOperacao.Nenhum;
+            var lista = (ListView) sender;
+            var ultima = lista.Columns[lista.Columns.Count - 1];
+            var ocupado = lista.Columns.Cast<ColumnHeader>().Where(x => x != ultima).Sum(x => x.Width);
+            ultima.Width = Math.Max(120, lista.ClientSize.Width - ocupado);
         }
 
-        private TipoOperacaoAdm ObterTipoOperacaoAdm()
+        private void frmPrincipal_FormClosing(object sender, FormClosingEventArgs e)
         {
-            if (rdbNenhumAdm.Checked) return TipoOperacaoAdm.Nenhum;
-            if (rdbCancelamento.Checked) return TipoOperacaoAdm.Cancelamento;
-            if (rdbPendencias.Checked) return TipoOperacaoAdm.Pendencia;
-            if (rdbReimpressao.Checked) return TipoOperacaoAdm.Reimpressao;
+            if (_tefService == null) return;
 
-            return TipoOperacaoAdm.Nenhum;
+            e.Cancel = true;
+            MessageBox.Show(this, "Há uma operação TEF em andamento. Aguarde o término ou use Cancelar operação.", Text,
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
-        private void ImprimirNovaChamada(string tipo)
-        {
-            var mensagem = new string('#', 70) + "\r\n";
-            mensagem += $"Nova Chamada iniciada do tipo: {tipo} as {DateTime.Now}\r\n";
-            mensagem += new string('#', 70) + "\r\n\r\n";
+        #endregion
 
-            txtRetorno.Text += mensagem;
-            txtRetorno.SelectionStart = txtRetorno.TextLength;
-            txtRetorno.ScrollToCaret();
+        #region Eventos - TefService
+
+        private void TefService_OnMensagemRetorno(object sender, MensagemRetornoEventArgs e)
+        {
+            Registrar("Retorno DLL", $"{e.Codigo} - {e.Mensagem}");
         }
 
-        private void ImprimirRetorno(string chamada, BaseResponse response)
+        private void TefService_OnMensagemUsuario(object sender, MensagemUsuarioEventArgs e)
         {
-            var mensagem = new string('-', 50) + "\r\n";
-            mensagem += $"Chamada: {chamada}\r\n";
-            mensagem += $"Código: {response.Codigo}\r\n";
-            mensagem += $"Descrição: {response.DescricaoRetorno}\r\n";
-            mensagem += $"Mensagem: {response.Mensagem}\r\n";
-            mensagem += new string('-', 50) + "\r\n\r\n";
-
-            txtRetorno.Text += mensagem;
-            txtRetorno.SelectionStart = txtRetorno.TextLength;
-            txtRetorno.ScrollToCaret();
+            var mensagem = e?.Mensagem.TrimVip();
+            Registrar("Mensagem", mensagem);
+            NaTela(() => lblMensagemOperador.Text = mensagem);
         }
 
-        private void ImprimirRetorno(string chamada, string retorno)
+        private void TefService_OnReceberInformacao(object sender, ReceberInformacaoEventArgs e)
         {
-            var mensagem = new string('-', 50) + "\r\n";
-            mensagem += $"Chave..: {chamada}\r\n";
-            mensagem += $"Retorno: {retorno.TrimVip()}\r\n";
-            mensagem += new string('-', 50) + "\r\n\r\n";
+            // Contrato da lib: InformacaoColeta precisa estar preenchida quando o handler retornar (Invoke síncrono).
+            var resposta = "";
+            Invoke(new Action(() => resposta = frmColetarInformacao.Coletar(this, e)));
+            ((TefService) sender).InformacaoColeta = resposta;
 
-            txtRetorno.Text += mensagem;
-            txtRetorno.SelectionStart = txtRetorno.TextLength;
-            txtRetorno.ScrollToCaret();
+            Registrar("Coleta", $"{e.MensagemUsuario.TrimVip()} → {(resposta.IsNullOrEmpty() ? "cancelada" : resposta)}");
         }
 
-        private Image ByteArrayToImage(byte[] byteArray)
+        private void TefService_OnExibirQrCodePix(object sender, ExibirQrCodePixEventArgs e)
         {
-            using (var ms = new MemoryStream(byteArray))
-                return Image.FromStream(ms);
+            if (e.QrCode == null)
+            {
+                Registrar("Erro", "QR Code PIX não recebido ou inválido");
+                return;
+            }
+
+            NaTela(() =>
+            {
+                try
+                {
+                    ptbQrCode.Image?.Dispose();
+                    ptbQrCode.Image = ByteArrayToImage(e.QrCode);
+                    tbcOperacoes.SelectedTab = tbpPix;
+                    Registrar("Mensagem", "QR Code PIX exibido");
+                }
+                catch (Exception exception)
+                {
+                    Registrar("Erro", $"Falha ao exibir o QR Code: {exception.Message}");
+                }
+            });
+        }
+
+        private void TefService_AguardandoComandoChanged(object sender, EventArgs e)
+        {
+            var aguardando = ((TefService) sender).AguardandoComando;
+            NaTela(() => AtualizarEstado(true, aguardando));
+        }
+
+        #endregion
+
+        #region Métodos - Execução
+
+        /// <summary>
+        ///     Fluxo único das operações: cria o serviço com a configuração da tela, assina os eventos, executa fora da UI
+        ///     thread, exibe o resultado e sempre descarta o serviço.
+        /// </summary>
+        private async Task ExecutarAsync(string chamada, Func<TefService, BaseResponse> operacao)
+        {
+            if (_tefService != null) return;
+
+            HabilitarOperacao(false);
+            LimparResultado();
+            lblMensagemOperador.Text = "Iniciando operação...";
+            tbcRetornos.SelectedTab = tbpLinhaTempo;
+            Registrar("Chamada", chamada);
+
+            try
+            {
+                var tef = ObterConfiguracaoTela().CriarServico();
+                _tefService = tef;
+                AssinarEventos(tef, true);
+
+                var response = await Task.Run(() => operacao(tef));
+                ExibirResultado(response);
+            }
+            catch (Exception exception)
+            {
+                Registrar("Erro", $"{exception.GetType().Name}: {exception.Message}");
+                lblMensagemOperador.Text = exception.Message;
+            }
+            finally
+            {
+                if (_tefService != null)
+                {
+                    AssinarEventos(_tefService, false);
+                    _tefService.Dispose();
+                    _tefService = null;
+                }
+
+                ptbQrCode.Image?.Dispose();
+                ptbQrCode.Image = null;
+                HabilitarOperacao(true);
+            }
+        }
+
+        private void AssinarEventos(TefService tef, bool assinar)
+        {
+            if (assinar)
+            {
+                tef.OnMensagemRetorno += TefService_OnMensagemRetorno;
+                tef.OnMensagemUsuario += TefService_OnMensagemUsuario;
+                tef.OnReceberInformacao += TefService_OnReceberInformacao;
+                tef.OnExibirQrCodePix += TefService_OnExibirQrCodePix;
+                tef.AguardandoComandoChanged += TefService_AguardandoComandoChanged;
+            }
+            else
+            {
+                tef.OnMensagemRetorno -= TefService_OnMensagemRetorno;
+                tef.OnMensagemUsuario -= TefService_OnMensagemUsuario;
+                tef.OnReceberInformacao -= TefService_OnReceberInformacao;
+                tef.OnExibirQrCodePix -= TefService_OnExibirQrCodePix;
+                tef.AguardandoComandoChanged -= TefService_AguardandoComandoChanged;
+            }
+        }
+
+        private void HabilitarOperacao(bool livre)
+        {
+            foreach (var botao in new[] {btnExecutarPagamento, btnExecutarPix, btnExecutarAdm})
+            {
+                botao.Enabled = livre;
+                botao.BackColor = livre ? CorBotaoPrincipal : SystemColors.ControlDark;
+            }
+
+            btnTestarConfiguracao.Enabled = livre;
+            btnCancelar.Enabled = !livre;
+            AtualizarEstado(!livre);
+        }
+
+        #endregion
+
+        #region Métodos - Exibição
+
+        private void Registrar(string tipo, string descricao, Color? cor = null)
+        {
+            var hora = DateTime.Now;
+            NaTela(() =>
+            {
+                var item = new ListViewItem(hora.ToString("HH:mm:ss"))
+                {
+                    ForeColor = cor ?? ObterCor(tipo),
+                    ToolTipText = descricao
+                };
+                item.SubItems.Add($"{ObterSimbolo(tipo)}  {tipo}");
+                item.SubItems.Add((descricao ?? "").Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' '));
+
+                lsvLinhaTempo.Items.Add(item);
+                item.EnsureVisible();
+            });
+        }
+
+        private void ExibirResultado(BaseResponse response)
+        {
+            if (response == null)
+            {
+                Registrar("Erro", "A operação não retornou resposta");
+                return;
+            }
+
+            var resultado = $"{response.Codigo} - {response.DescricaoRetorno}";
+            if (response.Mensagem.IsNotEmpty()) resultado += $" | {response.Mensagem.TrimVip()}";
+            Registrar("Resultado", resultado, response.Retorno ? (Color?) null : CorErro);
+
+            var tef = (response as BaseResponse<TransacaoResponse>)?.Tef;
+            PreencherTransacao(response, tef);
+
+            txtComprovanteLoja.Text = FormatarComprovante(tef?.ComprovanteDiferenciadoLoja);
+            txtComprovanteCliente.Text = FormatarComprovante(tef?.ComprovanteDiferenciadoPortador);
+
+            if (txtComprovanteLoja.Text.IsNotEmpty() || txtComprovanteCliente.Text.IsNotEmpty())
+                tbcRetornos.SelectedTab = tbpComprovantes;
+            else if (response is BaseResponse<TransacaoResponse>)
+                tbcRetornos.SelectedTab = tbpTransacao;
+        }
+
+        private void PreencherTransacao(BaseResponse response, TransacaoResponse tef)
+        {
+            lsvTransacao.BeginUpdate();
+            lsvTransacao.Items.Clear();
+
+            var grupoResposta = lsvTransacao.Groups["lvgResposta"];
+            foreach (var nome in new[] {nameof(BaseResponse.Codigo), nameof(BaseResponse.DescricaoRetorno), nameof(BaseResponse.Mensagem), nameof(BaseResponse.Retorno)})
+                AdicionarCampo(grupoResposta, nome, LerPropriedade(response, typeof(BaseResponse).GetProperty(nome)));
+
+            if (tef != null)
+            {
+                var grupoTef = lsvTransacao.Groups["lvgTef"];
+                foreach (var propriedade in typeof(TransacaoResponse).GetProperties(BindingFlags.Public | BindingFlags.Instance))
+                {
+                    var valor = LerPropriedade(tef, propriedade);
+                    if (propriedade.Name.StartsWith("Comprovante") && valor.IsNotEmpty()) valor = "(ver aba Comprovantes)";
+                    AdicionarCampo(grupoTef, propriedade.Name, valor);
+                }
+            }
+
+            lsvTransacao.EndUpdate();
+        }
+
+        private void AdicionarCampo(ListViewGroup grupo, string campo, string valor)
+        {
+            var item = new ListViewItem(campo, grupo);
+            item.SubItems.Add(valor);
+            if (valor.IsNullOrEmpty()) item.ForeColor = SystemColors.GrayText;
+            lsvTransacao.Items.Add(item);
+        }
+
+        private void LimparResultado()
+        {
+            lsvTransacao.Items.Clear();
+            txtComprovanteLoja.Clear();
+            txtComprovanteCliente.Clear();
+        }
+
+        private void AtualizarEstado(bool emOperacao, bool aguardandoComando = false)
+        {
+            lblStatusEstado.Text = !emOperacao ? "●  Livre" : aguardandoComando ? "●  Aguardando comando..." : "●  Em operação";
+            lblStatusEstado.ForeColor = emOperacao ? CorOcupado : CorLivre;
+        }
+
+        private void NaTela(Action acao)
+        {
+            if (IsDisposed) return;
+            if (InvokeRequired) BeginInvoke(acao);
+            else acao();
+        }
+
+        #endregion
+
+        #region Métodos - Configuração
+
+        private void ExibirConfiguracao(ConfiguracaoDemo configuracao)
+        {
+            txtCaminhoLib.Text = configuracao.CaminhoLib;
+            SelecionarEnum(cboModeloLib, configuracao.ModeloLib);
+            txtIpClientTCP.Text = configuracao.IpClientTCP;
+            nudPortaClientTCP.Value = Math.Max(nudPortaClientTCP.Minimum, Math.Min(nudPortaClientTCP.Maximum, configuracao.PortaClientTCP));
+            txtTextoPinpad.Text = configuracao.TextoPinpad;
+            txtVersaoAC.Text = configuracao.VersaoAC;
+            txtNomeEstabelecimento.Text = configuracao.NomeEstabelecimento;
+            txtLoja.Text = configuracao.Loja;
+            txtIdentificadorPontoCaptura.Text = configuracao.IdentificadorPontoCaptura;
+            nudTimeout.Value = Math.Max(nudTimeout.Minimum, Math.Min(nudTimeout.Maximum, configuracao.Timeout));
+            txtUsuarioAdm.Text = configuracao.UsuarioAdm;
+            txtSenhaAdm.Text = configuracao.SenhaAdm;
+        }
+
+        private ConfiguracaoDemo ObterConfiguracaoTela()
+        {
+            return new ConfiguracaoDemo
+            {
+                CaminhoLib = txtCaminhoLib.Text.TrimVip(),
+                ModeloLib = ObterEnum<ModeloLib>(cboModeloLib),
+                IpClientTCP = txtIpClientTCP.Text.TrimVip(),
+                PortaClientTCP = (int) nudPortaClientTCP.Value,
+                TextoPinpad = txtTextoPinpad.Text.TrimVip(),
+                VersaoAC = txtVersaoAC.Text.TrimVip(),
+                NomeEstabelecimento = txtNomeEstabelecimento.Text.TrimVip(),
+                Loja = txtLoja.Text.TrimVip(),
+                IdentificadorPontoCaptura = txtIdentificadorPontoCaptura.Text.TrimVip(),
+                Timeout = (int) nudTimeout.Value,
+                UsuarioAdm = txtUsuarioAdm.Text.TrimVip(),
+                SenhaAdm = txtSenhaAdm.Text
+            };
+        }
+
+        #endregion
+
+        #region Métodos - Auxiliares
+
+        private static void CarregarEnum<T>(ComboBox combo, T padrao) where T : struct, Enum
+        {
+            combo.Items.Clear();
+            foreach (var valor in Enum.GetValues(typeof(T)).Cast<T>())
+            {
+                var descricao = typeof(T).GetField(valor.ToString()).GetCustomAttribute<DescriptionAttribute>()?.Description;
+                combo.Items.Add(descricao ?? valor.ToString());
+            }
+
+            SelecionarEnum(combo, padrao);
+        }
+
+        private static void SelecionarEnum<T>(ComboBox combo, T valor) where T : struct, Enum
+        {
+            combo.SelectedIndex = Math.Max(0, Array.IndexOf(Enum.GetValues(typeof(T)), valor));
+        }
+
+        private static T ObterEnum<T>(ComboBox combo) where T : struct, Enum
+        {
+            return (T) Enum.GetValues(typeof(T)).GetValue(Math.Max(0, combo.SelectedIndex));
+        }
+
+        private static string LerPropriedade(object origem, PropertyInfo propriedade)
+        {
+            try
+            {
+                var valor = propriedade.GetValue(origem);
+                return valor is bool booleano ? booleano ? "Sim" : "Não" : valor?.ToString().TrimVip();
+            }
+            catch
+            {
+                // Alguns getters calculados (ex.: TipoTransacao) lançam exceção quando o campo de origem é nulo.
+                return "";
+            }
+        }
+
+        private static string FormatarComprovante(string comprovante)
+        {
+            return comprovante.IsNullOrEmpty() ? "" : comprovante.Replace("\r\n", "\n").Replace("\n", Environment.NewLine);
+        }
+
+        private static Image ByteArrayToImage(byte[] bytes)
+        {
+            using (var stream = new MemoryStream(bytes))
+            using (var imagem = Image.FromStream(stream))
+                return new Bitmap(imagem);
+        }
+
+        private static string ObterSimbolo(string tipo)
+        {
+            switch (tipo)
+            {
+                case "Chamada":     return "▶";
+                case "Retorno DLL": return "◀";
+                case "Coleta":      return "?";
+                case "Resultado":   return "■";
+                case "Erro":        return "✕";
+                default:            return "•";
+            }
+        }
+
+        private static Color ObterCor(string tipo)
+        {
+            switch (tipo)
+            {
+                case "Chamada":     return Color.FromArgb(0, 90, 180);
+                case "Retorno DLL": return Color.FromArgb(120, 70, 170);
+                case "Coleta":      return Color.FromArgb(190, 110, 0);
+                case "Resultado":   return Color.FromArgb(22, 128, 61);
+                case "Erro":        return CorErro;
+                default:            return Color.FromArgb(70, 75, 85);
+            }
         }
 
         #endregion

@@ -143,7 +143,7 @@ Referências: `elgin-e1-tef/02-api.md`, `05-descricao-das-chaves.md` e `07-funco
 
 ## 5. Modelo de threads e eventos **[código]**
 
-- Todas as operações são **síncronas e bloqueantes** (chamadas nativas e loop). A app consumidora deve chamá-las fora da UI thread (a Demo usa `Task.Run` em pagamento e PIX; ADM roda na UI thread).
+- Todas as operações são **síncronas e bloqueantes** (chamadas nativas e loop). A app consumidora deve chamá-las fora da UI thread (a Demo executa todas as operações em `Task.Run`, via `frmPrincipal.ExecutarAsync`).
 - Eventos são disparados **sincronamente na thread que chamou a operação** (`EventHandlerExtensions.Raise` → `handler?.Invoke`).
 - `OnReceberInformacao` é um contrato síncrono: o handler deve atribuir `TefService.InformacaoColeta` **antes de retornar**, porque a lib lê a propriedade logo após o `Raise`. Em WinForms isso exige `Invoke` (síncrono), não `BeginInvoke`.
 - `CancelarOperacaoTEF()` só marca uma flag (`_cancelarTransacao`). O cancelamento é aplicado na próxima iteração do loop, ou seja, depois que a chamada nativa em curso retornar.

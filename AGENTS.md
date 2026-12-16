@@ -20,8 +20,11 @@ Biblioteca NuGet (`Vip.ElginTEF`, MIT) que encapsula a DLL nativa **E1_Tef01** d
 ## Stack
 
 - `src/Vip.ElginTEF/Vip.ElginTEF.csproj`: SDK-style, `netstandard2.0`, `LangVersion latest`. Usa `Newtonsoft.Json 13.0.3`, `Fody 6.5.1` e `ExtraConstraints.Fody 1.14.0`. Os weavers em `FodyWeavers.xml` são necessários para `[DelegateConstraint]` e não devem ser removidos.
-- `src/Vip.ElginTEF.Demo/Vip.ElginTEF.Demo.csproj`: MSBuild clássico, `net48` WinForms (`WinExe`). Referencia a lib via `ProjectReference` e `Vip.Extensions 1.0.24` via `packages.config` + `HintPath` para `packages/` na raiz.
-- Solution: `src/Vip.ElginTEF.sln`. `src/nuget.config` define `repositoryPath = ..\packages`.
+- `src/Vip.ElginTEF.Demo/Vip.ElginTEF.Demo.csproj`:
+  - SDK-style, `net48` WinForms (`WinExe`), **`PlatformTarget x86`** (obrigatório: DLL Elgin 32 bits).
+  - `ProjectReference` à lib + `PackageReference` `Vip.Extensions 1.0.24`, `System.Resources.Extensions` e `Microsoft.NETFramework.ReferenceAssemblies`.
+  - Configuração da Demo salva em `Vip.ElginTEF.Demo.json`, ao lado do `.exe`.
+- Solution: `src/Vip.ElginTEF.sln`. `src/nuget.config` define `repositoryPath = ..\packages`, que é legado e não é mais usado pela Demo.
 - Sem banco de dados, API HTTP, DI, logging ou configuração externa.
 
 ## Build e validação
@@ -29,13 +32,12 @@ Biblioteca NuGet (`Vip.ElginTEF`, MIT) que encapsula a DLL nativa **E1_Tef01** d
 ```pwsh
 dotnet build ./src/Vip.ElginTEF/Vip.ElginTEF.csproj -c Release        # lib: validação mínima obrigatória
 dotnet pack  ./src/Vip.ElginTEF/Vip.ElginTEF.csproj -c Release -p:Version=1.0.<n>
-# Solution com Demo: SOMENTE MSBuild do Visual Studio (dotnet build da .sln falha com MSB3823/MSB3822 nos .resx)
-& "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe" ./src/Vip.ElginTEF.sln -p:Configuration=Release -restore
+dotnet build ./src/Vip.ElginTEF.sln -c Release                         # lib + Demo (também compila no VS/MSBuild)
 ```
 
 - Não há projeto de testes, lint, analyzers ou `.editorconfig`. Uma mudança na lib está validada quando compila sem erros e sem warnings novos. O único warning esperado é o do `ExtraConstraints.Fody` sem `PrivateAssets`.
 - Comportamento do fluxo TEF só é verificável manualmente: Demo + DLL de homologação + ElginTef Client/PINPad. Ao reportar, diga explicitamente o que **não** foi testado em runtime.
-- `packages/` e `bin/` são ignorados pelo git. Em clone novo, restaure os pacotes da Demo com `nuget restore ./src/Vip.ElginTEF.sln` ou pelo VS.
+- `bin/` e `obj/` são ignorados pelo git. O restore de todos os pacotes é automático no `dotnet build` (não há mais `packages.config`).
 - CI (`.github/workflows/nuget.yml`): disparo manual, Ubuntu, .NET 7.0.x, só a lib, versão `1.0.$GITHUB_RUN_NUMBER[-beta]`, push no nuget.org. Não há CI em push/PR.
 
 ## Arquitetura em uma tela
@@ -67,7 +69,7 @@ TefService (fachada pública, síncrona)
 6. **Idioma pt-BR** em identificadores de domínio, mensagens, enums e docs, com acentuação correta nas strings.
 7. **Fluxo de dinheiro exige cuidado redobrado.** Qualquer alteração em `ChamarFluxoPagamento`, `ObterNovoFluxoRequest`, confirmação ou finalização deve preservar a chamada de `FinalizarOperacaoTEF` nos caminhos que hoje a fazem (e nunca removê-la de nenhum; ver TD-02) e ser descrita com o cenário de teste manual correspondente.
 8. **Nunca versionar** DLLs nativas da Elgin, artefatos de runtime (`e1_tef_configs.json`, `currentOperation.e1`, `comprovante-*.txt`), `packages/`, `bin/` ou `obj/`.
-9. **Sem iniciativa própria** para: atualizar dependências ou versões de framework, migrar a Demo para `PackageReference`/SDK-style, alterar o CI ou mexer no `.gitignore`. O `.gitignore` tem marcadores de conflito não resolvidos; só limpe quando solicitado.
+9. **Sem iniciativa própria** para: atualizar dependências ou versões de framework, alterar o CI ou mexer no `.gitignore`. O `.gitignore` tem marcadores de conflito não resolvidos; só limpe quando solicitado.
 
 ## Gotchas
 
@@ -77,7 +79,10 @@ TefService (fachada pública, síncrona)
 - O `StringExtensions.ToInt` devolve o valor padrão também para `"0"`. Considere isso ao derivar códigos de retorno (TD-01).
 - Formatação de valor usa `ToString("N")` da cultura corrente (TD-11).
 - Parâmetros vão como ANSI (`LPStr`) e retornos são lidos como UTF-8 (`VipLPStr`). O `Encoding` passado a `Manager.GetLibrary` não é usado (TD-12).
-- A Demo usa por padrão `E1_Tef_hml.dll` (homologação) e aceita nome ou caminho completo. O padrão da lib é `.\E1_Tef01.dll`.
+- Demo:
+  - Cria um `TefService` **por operação**, como nos PDVs reais. Todas as operações rodam em `Task.Run` através de um único `ExecutarAsync` em `frmPrincipal.cs`.
+  - A coleta usa `frmColetarInformacao.Coletar` via `Invoke` síncrono.
+  - A DLL é configurada na aba Configuração (padrão `E1_Tef01.dll`; aceita caminho completo). O padrão da lib é `.\E1_Tef01.dll`.
 - `CaminhoLib`:
   - caminho absoluto (ex.: instalação Elgin `C:\Elgin\TEF\E1_Tef01.dll`) é usado como está e carregado com `LOAD_WITH_ALTERED_SEARCH_PATH`, para que as dependências Qt venham da pasta da DLL;
   - nome ou caminho relativo é procurado na pasta do executável e, por compatibilidade, no diretório de trabalho.

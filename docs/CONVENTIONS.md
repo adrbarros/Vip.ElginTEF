@@ -33,7 +33,7 @@
 | Requests/Responses | `<Operacao>Request` / `<Algo>Response` | `PagamentoRequest`, `TransacaoResponse` |
 | Valores formatados | sufixo `Formatado` | `ValorTotalFormatado` |
 | Siglas | mantidas em maiúsculas no fim de nomes de operação TEF | `ObterProdutoTEF`, `RealizarPagamentoPIX` |
-| Demo (WinForms) | prefixo húngaro em controles e forms | `txtValorTotal`, `btnPagamentoTef_Click`, `rdbCredito`, `frmPrincipal` |
+| Demo (WinForms) | prefixo húngaro em controles e forms (`txt`, `btn`, `cbo`, `nud`, `dtp`, `lsv`, `ltb`, `ptb`, `lbl`, `grp`, `tbc`/`tbp`, `tlp`/`flp`/`pnl`/`spl`, `stt`) | `nudValor`, `cboTipoOperacao`, `lsvLinhaTempo`, `btnExecutarPagamento`, `frmPrincipal`, `frmColetarInformacao` |
 
 ## Padrões de código
 

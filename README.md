@@ -236,7 +236,7 @@ var admCancel = new AdmRequest(
     valorTransacao: 100.50m
 );
 
-var admResp = tef.RealizarAdm(admCancel); // síncrono (sem Task.Run no exemplo da Demo)
+var admResp = await Task.Run(() => tef.RealizarAdm(admCancel)); // operação bloqueante: fora da UI thread
 
 if (!admResp.Retorno)
     MessageBox.Show(admResp.Mensagem);
@@ -278,19 +278,28 @@ Console.WriteLine($"CNPJ: {resp.Tef.CnpjCredenciadora}"); // já sem pontuação
 
 ## Demo WinForms
 
-Projeto `src/Vip.ElginTEF.Demo` (`net48`, `WinExe`) — referência direta ao projeto da lib + `Vip.Extensions` restaurado via `packages.config` em `packages/` (não versionado).
+Projeto `src/Vip.ElginTEF.Demo` (SDK-style, `net48`, `WinExe`, **x86**). Referencia o projeto da lib e o pacote `Vip.Extensions`.
 
 ```powershell
-# Windows + MSBuild do Visual Studio (dotnet build da .sln NÃO compila a Demo: erro MSB3823/MSB3822 nos .resx)
-nuget restore ./src/Vip.ElginTEF.sln            # clone novo: restaura packages/
-msbuild ./src/Vip.ElginTEF.sln /p:Configuration=Release
-
-# Executável em src/Vip.ElginTEF.Demo/bin/Release/
-# Garanta que a DLL TEF informada no campo "Nome da DLL" (padrão E1_Tef_hml.dll) + Qt5*.dll + lib_ppelgin.dll
-# e demais dependências nativas da Elgin estejam ao lado do .exe (não são versionadas)
+dotnet build ./src/Vip.ElginTEF.sln -c Release   # restaura os pacotes e compila lib + Demo (o Visual Studio também compila)
+# Executável: src/Vip.ElginTEF.Demo/bin/Release/net48/Vip.ElginTEF.Demo.exe
 ```
 
-A Demo (`frmPrincipal.cs`) demonstra todos os fluxos (pagamento e PIX via `Task.Run` para não travar a UI; ADM roda na UI thread) e dialogs `frmEscolherInformacao` / `frmDigitarInformacao` para `OnReceberInformacao`.
+**Tela:**
+- **Esquerda:** abas **Pagamento**, **PIX** (com QR Code), **Administração** e **Configuração**, mais o botão **Cancelar operação**.
+- **Direita:** a **mensagem ao operador** em destaque e três abas de retorno:
+  - **Linha do tempo:** cada evento com hora e tipo, colorido por tipo: chamada, retorno da DLL, mensagem, coleta (pergunta → resposta), resultado e erro;
+  - **Transação:** todos os campos da resposta;
+  - **Comprovantes:** loja e cliente lado a lado.
+- A barra de status mostra o estado e a DLL em uso.
+
+**Configuração:**
+- Ficam na aba Configuração: a DLL (nome ao lado do `.exe` ou caminho completo, ex.: `C:\Elgin\TEF\E1_Tef01.dll`), o modelo, IP/porta do ElginTef, os dados do PDV, o timeout do PIX e o usuário/senha do ADM.
+- É salva em `Vip.ElginTEF.Demo.json`, ao lado do executável.
+
+**Fluxo e coleta:**
+- Cada operação cria um `TefService` próprio, como num PDV real, e roda em `Task.Run`, sem travar a tela.
+- As coletas pedidas pela DLL (`OnReceberInformacao`) abrem o diálogo `frmColetarInformacao`, que mostra uma lista de opções ou um campo de digitação. Esc cancela a coleta.
 
 ## Build da biblioteca
 

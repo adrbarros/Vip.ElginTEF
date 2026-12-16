@@ -7,7 +7,8 @@ As regras do projeto (stack, build, arquitetura, regras obrigatórias, gotchas e
 ## Específico do Claude Code
 
 - Antes de implementar, leia o documento de `docs/` da área afetada (índice no `AGENTS.md`). Decisões de projeto revisadas ficam nesses documentos; o ai-memory guarda continuidade entre sessões.
-- No Windows deste ambiente o MSBuild do VS fica em `C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe`. Use-o para compilar a Demo, porque `dotnet build` da `.sln` falha.
+- `dotnet build ./src/Vip.ElginTEF.sln -c Release` compila lib e Demo. O MSBuild do VS (`C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe`) serve como validação adicional.
+- Para conferir a Demo visualmente, execute `src/Vip.ElginTEF.Demo/bin/Release/net48/Vip.ElginTEF.Demo.exe` e encerre apenas o processo que você iniciou.
 
 <!-- ai-memory:start -->
 ## Long-term memory (ai-memory)

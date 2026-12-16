@@ -18,7 +18,7 @@
   - `StringExtensions.ToInt(null)` devolve `0`. `SetarErro(0, ...)` define `Codigo = 0`, e `BaseResponse.Retorno` passa a ser `true` ("Sucesso, confirmação necessária"), com `Tef == null`.
   - O mesmo método `ToInt` devolve o padrão também para a string `"0"`.
 - **Evidência oficial:** o objeto `tef` "é retornado somente em casos de sucesso" (`07-funcoes.md`, retorno das funções). Portanto, `Tef == null` acontece em todo erro de API (`codigo != 0`), e esse caminho é atingível em produção.
-- **Impacto:** o consumidor interpreta uma falha como sucesso e, ao acessar `response.Tef`, recebe `NullReferenceException`. A Demo faz exatamente isso.
+- **Impacto:** o consumidor interpreta uma falha como sucesso e, ao acessar `response.Tef`, recebe `NullReferenceException`. A Demo antiga fazia exatamente isso. A atual trata `Tef` nulo, mas exibe o resultado como sucesso.
 - **Abordagem:** usar `ToInt(9)` como já faz `RealizarAdm` (L341). Revisar todos os `SetarErro` com código derivado.
 
 ### TD-02 — Null-safety incompleta nos caminhos de erro das operações [código] [oficial]
@@ -148,7 +148,7 @@
 - **Abordagem:** testar em homologação com texto acentuado nos dois sentidos (ex.: `NomeEstabelecimento` e comprovante). Depois, alinhar ida e volta ou remover o parâmetro morto (o que exige cuidado, porque `TefLibrary`/`Manager.GetLibrary` são públicos).
 
 ### TD-13 — `TransacaoResponse` frágil [código]
-- `TipoTransacao` lança NRE se `Transacao` for nulo (L54). Isso afeta serializadores e loggers que leem todas as propriedades.
+- ~~`TipoTransacao` lança NRE se `Transacao` for nulo (L54).~~ **Resolvido em 2026-12-16**: agora devolve `NaoIdentificado`. O problema apareceu na Demo ao cancelar a coleta de um ADM com operação "Nenhum", cenário do TD-05.
 - `HouveErro` compara `Retorno` sem `Trim` (L69), enquanto `PodeConfirmar`/`PodeFinalizar` usam `TrimVip()`.
 - Não há mapeamento de `Transacao` para PIX (cai em `NaoIdentificado`). **[a confirmar]** o texto retornado pela DLL, que a documentação oficial não lista.
 
@@ -224,18 +224,22 @@
   - não há build de validação em push/PR.
 - `ExtraConstraints.Fody` sem `PrivateAssets="All"` vira dependência do pacote publicado (warning do Fody).
 - `PackageReleaseNotes` fixo em "Versão Inicial". O pacote não tem README nem XML docs.
-- A Demo não compila com `dotnet build` (só com o MSBuild do VS) e depende de `packages/` não versionado.
+- ~~A Demo não compila com `dotnet build` e depende de `packages/` não versionado.~~ **Resolvido em 2026-12-16**: a Demo é SDK-style, x86 e usa `PackageReference`.
 
 ### TD-19 — Ciclo de vida da DLL [código]
 - O unload lazy é intencional (`ReleaseHandle` não chama `FreeLibrary`, commit `a05978f`). Cada `Ativar()` chama `LoadLibrary` de novo, e a Demo cria um `TefService` por operação, então o contador de referência do módulo só cresce. É inofensivo para o mesmo módulo, mas trocar `CaminhoLib` em runtime mantém as duas DLLs carregadas.
 - O finalizador chama `Desativar()` → `_library.Dispose()` a partir da thread do finalizer.
 
-### TD-20 — Demo WinForms (somente teste manual) [código]
-- `frmDigitarInformacao.SelecionarInformacao` valida `txtMensagemUsuario` em vez de `txtInformacao`, e `_tipoInformacao` não é usado (sem máscara por tipo; ver TD-26).
-- `ByteArrayToImage` (L349) descarta o `MemoryStream`, mas o GDI+ exige o stream aberto durante a vida da `Image`.
-- Nos caminhos de erro, `TefService` não é descartado, e os handlers não são removidos.
-- ADM roda na UI thread.
-- Credenciais `lojista` / `lojista1#` estão fixas no código (também no README). **[a confirmar]** (pendência H).
+### TD-20 — Demo WinForms — **resolvido em 2026-12-16**
+- A Demo foi reformulada:
+  - `ExecutarAsync` é o caminho único de execução, com `Task.Run` em todas as operações, inclusive ADM, e `Dispose` e remoção de handlers no `finally`.
+  - `frmColetarInformacao` substitui os dois diálogos de coleta e corrige a validação.
+  - O QR Code é copiado para um `Bitmap` antes de descartar o stream.
+  - A configuração é editável e salva em JSON.
+  - Os retornos aparecem separados em Linha do tempo, Transação e Comprovantes.
+- Restante:
+  - As credenciais `lojista` / `lojista1#` continuam como **padrão** da configuração (editáveis) e ficam em texto puro no JSON. **[a confirmar]** (pendência H).
+  - O dado "não exibível" (`*`) ainda aparece em claro, porque depende do TD-26 na biblioteca.
 
 ## Oportunidades frente ao protocolo oficial (não são defeitos)
 
