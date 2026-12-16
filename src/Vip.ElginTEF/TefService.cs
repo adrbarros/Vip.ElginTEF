@@ -197,6 +197,8 @@ namespace Vip.ElginTEF
             Guard.Against<VipException>(Inativo, "Componente não está ativo");
             Guard.Against<VipException>(request.IsNull(), "Informações inválidas para pagamento: Objeto Pagamento nulo");
 
+            LimparDadosOperacao();
+
             #region Preenche Informações
 
             _parcelasPagamento = request.QuantidadeParcelas;
@@ -204,61 +206,62 @@ namespace Vip.ElginTEF
             #endregion
 
             var operacao = IniciarOperacao();
-            if (!operacao.Retorno)
+            if (operacao.IsNull() || !operacao.Retorno || operacao.Tef.IsNull())
             {
-                OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo("Não foi possível iniciar a transação"));
-                var erroResponse = new BaseResponse<TransacaoResponse>();
-                erroResponse.SetarErro(operacao.Tef.Retorno.ToInt(9), "Não foi possível iniciar a transação");
-                return erroResponse;
+                var mensagemErro = ComplementarMensagem("Não foi possível iniciar a transação", operacao?.Mensagem);
+                OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(mensagemErro));
+                return CriarErro(operacao?.Tef?.Retorno.ToInt(9) ?? 9, mensagemErro);
             }
 
-            OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo("Aguarde, iniciando pagamento"));
-
-            var modelInicial = new
+            try
             {
-                operacao.Tef.Sequencial,
-                ValorTotal = request.ValorTotalFormatado,
-                NumeroParcelas = request.QuantidadeParcelas > 1 ? request.QuantidadeParcelas.ToString() : null,
-                TipoFinanciamento = request.SeParcelado() ? "Estabelecimento" : null,
-                FormaPagamento = request.TipoOperacao.Equals(TipoOperacao.CartaoCredito)
-                    ? request.QuantidadeParcelas > 1 ? "Parcelado" : "A vista"
-                    : null
-            };
+                OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo("Aguarde, iniciando pagamento"));
 
-            var payload = modelInicial.Serialize();
-            var retorno = _library.RealizarPagamentoTEF(request.CodigoOperacao, payload, true);
-            var pagamentoCommand = FinalizaComando<BaseResponse<FluxoResponse>>(retorno);
-            if (pagamentoCommand.IsNull() || pagamentoCommand.Tef.ColetaRetorno.IsNull() || pagamentoCommand.Tef.ColetaRetorno == "9")
-            {
-                if (pagamentoCommand.Tef.ColetaRetorno.IsNull())
-                    FinalizarOperacaoTEF();
+                var modelInicial = new
+                {
+                    operacao.Tef.Sequencial,
+                    ValorTotal = request.ValorTotalFormatado,
+                    NumeroParcelas = request.QuantidadeParcelas > 1 ? request.QuantidadeParcelas.ToString() : null,
+                    TipoFinanciamento = request.SeParcelado() ? "Estabelecimento" : null,
+                    FormaPagamento = request.TipoOperacao.Equals(TipoOperacao.CartaoCredito)
+                        ? request.QuantidadeParcelas > 1 ? "Parcelado" : "A vista"
+                        : null
+                };
 
-                OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo("Não foi possível iniciar o pagamento"));
-                var errorResponse = new BaseResponse<TransacaoResponse>();
-                errorResponse.SetarErro(pagamentoCommand.Tef.ColetaRetorno.ToInt(), pagamentoCommand.Tef.MensagemResultado);
-                return errorResponse;
+                var payload = modelInicial.Serialize();
+                var retorno = _library.RealizarPagamentoTEF(request.CodigoOperacao, payload, true);
+                var pagamentoCommand = FinalizaComando<BaseResponse<FluxoResponse>>(retorno);
+                if (pagamentoCommand.IsNull() || pagamentoCommand.Tef.IsNull() || pagamentoCommand.Tef.ColetaRetorno.IsNull() || pagamentoCommand.Tef.ColetaRetorno == "9")
+                {
+                    OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo("Não foi possível iniciar o pagamento"));
+                    return CriarErro(pagamentoCommand?.Tef?.ColetaRetorno.ToInt(9) ?? 9, ObterMensagemErro(pagamentoCommand, "Não foi possível iniciar o pagamento"));
+                }
+
+                OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(pagamentoCommand.Tef.MensagemResultado));
+
+                AguardandoComando = true;
+                var fluxoRequest = ObterNovoFluxoRequest(pagamentoCommand, TipoFluxo.Pagamento);
+                var response = ChamarFluxoPagamento(TipoFluxo.Pagamento, request.CodigoOperacao, fluxoRequest);
+                AguardandoComando = false;
+
+                if (response.Tef.IsNull() || response.Tef.HouveErro)
+                {
+                    if (response.Retorno) response.SetarErro(9, response.Tef?.MensagemResultado.IsNotNullOrEmpty() == true ? response.Tef.MensagemResultado : response.Mensagem);
+                }
+                else if (response.Tef.PodeConfirmar)
+                {
+                    OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(response.Tef.MensagemResultado));
+                    ConfirmarOperacaoTEF(response.Tef.Sequencial, TipoAcao.Confirmar);
+                }
+
+                response.Tef?.RemoverPontuacaoCnpjCredenciadora();
+                return response;
             }
-
-            OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(pagamentoCommand?.Tef.MensagemResultado));
-
-            AguardandoComando = true;
-            var fluxoRequest = ObterNovoFluxoRequest(pagamentoCommand, TipoFluxo.Pagamento);
-            var response = ChamarFluxoPagamento(TipoFluxo.Pagamento, request.CodigoOperacao, fluxoRequest);
-            AguardandoComando = false;
-
-            if (response.Tef.IsNull() || response.Tef.HouveErro)
+            finally
             {
-                if (response.Retorno) response.SetarErro(response.Tef.MensagemResultado);
+                AguardandoComando = false;
+                FinalizarOperacaoTEFSemExcecao();
             }
-            else if (response.Tef.PodeConfirmar)
-            {
-                OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(response?.Tef.MensagemResultado));
-                ConfirmarOperacaoTEF(response.Tef.Sequencial, TipoAcao.Confirmar);
-            }
-
-            FinalizarOperacaoTEF();
-            response.Tef?.RemoverPontuacaoCnpjCredenciadora();
-            return response;
         }
 
         public BaseResponse<TransacaoResponse> RealizarPagamentoPIX(decimal valorPagamento)
@@ -266,63 +269,69 @@ namespace Vip.ElginTEF
             Guard.Against<VipException>(Inativo, "Componente não está ativo");
             Guard.Against<VipException>(valorPagamento <= 0, "Valor de pagamento inválido");
 
+            LimparDadosOperacao();
+
             var operacao = IniciarOperacao();
-            if (!operacao.Retorno)
+            if (operacao.IsNull() || !operacao.Retorno || operacao.Tef.IsNull())
             {
-                OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo("Não foi possível iniciar a transação"));
-                var erroResponse = new BaseResponse<TransacaoResponse>();
-                erroResponse.SetarErro(operacao.Tef.Retorno.ToInt(9), "Não foi possível iniciar a transação");
-                return erroResponse;
+                var mensagemErro = ComplementarMensagem("Não foi possível iniciar a transação", operacao?.Mensagem);
+                OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(mensagemErro));
+                return CriarErro(operacao?.Tef?.Retorno.ToInt(9) ?? 9, mensagemErro);
             }
 
-            OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo("Aguarde, iniciando pagamento"));
-
-            var valorFormatado = valorPagamento.ToString("N").OnlyNumbers();
-            var modelInicial = new {operacao.Tef.Sequencial, ValorTotal = valorFormatado};
-            var payload = modelInicial.Serialize();
-            var retorno = _library.RealizarPixTEF(payload, true);
-            var pagamentoCommand = FinalizaComando<BaseResponse<FluxoResponse>>(retorno);
-            if (pagamentoCommand.IsNull() || pagamentoCommand.Tef.ColetaRetorno.IsNull() || pagamentoCommand.Tef.ColetaRetorno == "9")
+            try
             {
-                if (pagamentoCommand.Tef.ColetaRetorno.IsNull())
-                    FinalizarOperacaoTEF();
+                OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo("Aguarde, iniciando pagamento"));
 
-                OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo("Não foi possível iniciar o pagamento"));
-                var errorResponse = new BaseResponse<TransacaoResponse>();
-                errorResponse.SetarErro(pagamentoCommand.Tef.ColetaRetorno.ToInt(), pagamentoCommand.Tef.MensagemResultado);
-                return errorResponse;
+                var valorFormatado = valorPagamento.ToString("N").OnlyNumbers();
+                var modelInicial = new {operacao.Tef.Sequencial, ValorTotal = valorFormatado};
+                var payload = modelInicial.Serialize();
+                var retorno = _library.RealizarPixTEF(payload, true);
+                var pagamentoCommand = FinalizaComando<BaseResponse<FluxoResponse>>(retorno);
+                if (pagamentoCommand.IsNull() || pagamentoCommand.Tef.IsNull() || pagamentoCommand.Tef.ColetaRetorno.IsNull() || pagamentoCommand.Tef.ColetaRetorno == "9")
+                {
+                    OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo("Não foi possível iniciar o pagamento"));
+                    return CriarErro(pagamentoCommand?.Tef?.ColetaRetorno.ToInt(9) ?? 9, ObterMensagemErro(pagamentoCommand, "Não foi possível iniciar o pagamento"));
+                }
+
+                OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(pagamentoCommand.Tef.MensagemResultado));
+
+                AguardandoComando = true;
+                var fluxoRequest = ObterNovoFluxoRequest(pagamentoCommand, TipoFluxo.PagamentoPix);
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(Timeout));
+                var response = ChamarFluxoPagamento(TipoFluxo.PagamentoPix, 0, fluxoRequest, cts.Token);
+                AguardandoComando = false;
+
+                if (response.Tef.IsNull() || response.Tef.HouveErro)
+                {
+                    // Timeout identificado pelo próprio token: a resposta final agora é a da DLL ao cancelamento (sem "QRCODE")
+                    var tempoEsgotado = cts.IsCancellationRequested || response.Tef?.MensagemResultado?.Contains("QRCODE") == true;
+                    var mensagemErro = tempoEsgotado ? "Tempo limite atingido" : response.Tef?.MensagemResultado;
+                    if (mensagemErro.IsNullOrEmpty()) mensagemErro = response.Mensagem;
+                    if (response.Retorno) response.SetarErro(9, mensagemErro);
+                }
+                else if (response.Tef.PodeConfirmar)
+                {
+                    OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(response.Tef.MensagemResultado));
+                    ConfirmarOperacaoTEF(response.Tef.Sequencial, TipoAcao.Confirmar);
+                }
+
+                response.Tef?.RemoverPontuacaoCnpjCredenciadora();
+                return response;
             }
-
-            OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(pagamentoCommand?.Tef.MensagemResultado));
-
-            AguardandoComando = true;
-            var fluxoRequest = ObterNovoFluxoRequest(pagamentoCommand, TipoFluxo.PagamentoPix);
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(Timeout));
-            var response = ChamarFluxoPagamento(TipoFluxo.PagamentoPix, 0, fluxoRequest, cts.Token);
-            AguardandoComando = false;
-
-            if (response.Tef.IsNull() || response.Tef.HouveErro)
+            finally
             {
-                // Timeout identificado pelo próprio token: a resposta final agora é a da DLL ao cancelamento (sem "QRCODE")
-                var tempoEsgotado = cts.IsCancellationRequested || response.Tef?.MensagemResultado?.Contains("QRCODE") == true;
-                var mensagemErro = tempoEsgotado ? "Tempo limite atingido" : response.Tef?.MensagemResultado;
-                if (response.Retorno) response.SetarErro(mensagemErro);
+                AguardandoComando = false;
+                FinalizarOperacaoTEFSemExcecao();
             }
-            else if (response.Tef.PodeConfirmar)
-            {
-                OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(response?.Tef.MensagemResultado));
-                ConfirmarOperacaoTEF(response.Tef.Sequencial, TipoAcao.Confirmar);
-            }
-
-            FinalizarOperacaoTEF();
-            response.Tef?.RemoverPontuacaoCnpjCredenciadora();
-            return response;
         }
 
         public BaseResponse<TransacaoResponse> RealizarAdm(AdmRequest request)
         {
             Guard.Against<VipException>(Inativo, "Componente não está ativo");
             Guard.Against<VipException>(request.IsNull(), "Informações inválidas para pagamento: Objeto Pagamento nulo");
+
+            LimparDadosOperacao();
 
             #region Preenche Informações
 
@@ -333,50 +342,52 @@ namespace Vip.ElginTEF
             #endregion
 
             var operacao = IniciarOperacao();
-            if (!operacao.Retorno)
+            if (operacao.IsNull() || !operacao.Retorno || operacao.Tef.IsNull())
             {
-                OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo("Não foi possível iniciar a operação ADM"));
-                var erroResponse = new BaseResponse<TransacaoResponse>();
-                erroResponse.SetarErro(operacao.Tef.Retorno.ToInt(9), "Erro na abertura da operação ADM");
-                return erroResponse;
+                var mensagemErro = ComplementarMensagem("Erro na abertura da operação ADM", operacao?.Mensagem);
+                OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(mensagemErro));
+                return CriarErro(operacao?.Tef?.Retorno.ToInt(9) ?? 9, mensagemErro);
             }
 
-            OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo("Aguarde, iniciando operação"));
-
-            var modelInicial = new {operacao.Tef.Sequencial, AdmUsuario = request.Usuario, AdmSenha = request.Senha};
-            var payload = modelInicial.Serialize();
-            var retorno = _library.RealizarAdmTEF(request.CodigoOperacao, payload, true);
-            var admCommand = FinalizaComando<BaseResponse<FluxoResponse>>(retorno);
-            if (admCommand.IsNull() || admCommand.Tef.ColetaRetorno.IsNull() || admCommand.Tef.ColetaRetorno == "9")
+            try
             {
-                if (admCommand.Tef.ColetaRetorno.IsNull())
-                    FinalizarOperacaoTEF();
+                OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo("Aguarde, iniciando operação"));
 
-                OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(admCommand?.Tef.MensagemResultado));
-                var errorResponse = new BaseResponse<TransacaoResponse>();
-                errorResponse.SetarErro(admCommand?.Tef.ColetaRetorno.ToInt(9), admCommand?.Tef.MensagemResultado);
-                return errorResponse;
+                var modelInicial = new {operacao.Tef.Sequencial, AdmUsuario = request.Usuario, AdmSenha = request.Senha};
+                var payload = modelInicial.Serialize();
+                var retorno = _library.RealizarAdmTEF(request.CodigoOperacao, payload, true);
+                var admCommand = FinalizaComando<BaseResponse<FluxoResponse>>(retorno);
+                if (admCommand.IsNull() || admCommand.Tef.IsNull() || admCommand.Tef.ColetaRetorno.IsNull() || admCommand.Tef.ColetaRetorno == "9")
+                {
+                    var mensagemFalha = ObterMensagemErro(admCommand, "Não foi possível iniciar a operação ADM");
+                    OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(mensagemFalha));
+                    return CriarErro(admCommand?.Tef?.ColetaRetorno.ToInt(9) ?? 9, mensagemFalha);
+                }
+
+                OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(admCommand.Tef.MensagemResultado));
+
+                AguardandoComando = true;
+                var fluxoRequest = ObterNovoFluxoRequest(admCommand, TipoFluxo.Adm);
+                var response = ChamarFluxoPagamento(TipoFluxo.Adm, request.CodigoOperacao, fluxoRequest);
+                AguardandoComando = false;
+
+                if (response.Tef.IsNull() || response.Tef.HouveErro)
+                {
+                    if (response.Retorno) response.SetarErro(9, response.Tef?.MensagemResultado.IsNotNullOrEmpty() == true ? response.Tef.MensagemResultado : response.Mensagem);
+                }
+                else if (response.Tef.PodeConfirmar)
+                {
+                    OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(response.Tef.MensagemResultado));
+                    ConfirmarOperacaoTEF(response.Tef.Sequencial, TipoAcao.Confirmar);
+                }
+
+                return response;
             }
-
-            OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(admCommand?.Tef.MensagemResultado));
-
-            AguardandoComando = true;
-            var fluxoRequest = ObterNovoFluxoRequest(admCommand, TipoFluxo.Adm);
-            var response = ChamarFluxoPagamento(TipoFluxo.Adm, request.CodigoOperacao, fluxoRequest);
-            AguardandoComando = false;
-
-            if (response.Tef.IsNull() || response.Tef.HouveErro)
+            finally
             {
-                if (response.Retorno) response.SetarErro(response.Tef.MensagemResultado);
+                AguardandoComando = false;
+                FinalizarOperacaoTEFSemExcecao();
             }
-            else if (response.Tef.PodeConfirmar)
-            {
-                OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(response?.Tef.MensagemResultado));
-                ConfirmarOperacaoTEF(response.Tef.Sequencial, TipoAcao.Confirmar);
-            }
-
-            FinalizarOperacaoTEF();
-            return response;
         }
 
         public void CancelarOperacaoTEF()
@@ -437,6 +448,29 @@ namespace Vip.ElginTEF
             _library.FinalizarOperacaoTEF(1);
         }
 
+        /// <summary>
+        ///     Finaliza a operação a partir do finally sem lançar: uma falha aqui não pode mascarar a exceção original
+        ///     nem descartar a resposta de uma transação já confirmada. A falha é informada via OnMensagemUsuario.
+        /// </summary>
+        private void FinalizarOperacaoTEFSemExcecao()
+        {
+            try
+            {
+                FinalizarOperacaoTEF();
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo($"Falha ao finalizar a operação TEF: {ex.Message}"));
+                }
+                catch
+                {
+                    // Exceção no handler do consumidor também não pode mascarar o resultado da operação
+                }
+            }
+        }
+
         private string ConfigurarConexao()
         {
             var retorno = _library.SetClientTCP(Configuracao.IpClientTCP, Configuracao.PortaClientTCP);
@@ -458,67 +492,72 @@ namespace Vip.ElginTEF
             var retornoFluxo = "";
             var enviosCancelamento = 0;
 
-            while (_fluxoRequest.ColetaRetorno.IsNotNull())
+            try
             {
-                if (_fluxoRequest.ColetaRetorno != _coletaCancelar && (cancellationToken.IsCancellationRequested || _cancelarTransacao))
+                while (_fluxoRequest.ColetaRetorno.IsNotNull())
                 {
-                    _fluxoRequest.ColetaRetorno = _coletaCancelar;
-                    _fluxoRequest.ColetaInformacao = null;
-                    var motivo = _cancelarTransacao ? "Transação cancelada pelo operador" : "Transação cancelada por limite de tempo";
-                    OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(motivo));
-                }
+                    if (_fluxoRequest.ColetaRetorno != _coletaCancelar && (cancellationToken.IsCancellationRequested || _cancelarTransacao))
+                    {
+                        _fluxoRequest.ColetaRetorno = _coletaCancelar;
+                        _fluxoRequest.ColetaInformacao = null;
+                        var motivo = _cancelarTransacao ? "Transação cancelada pelo operador" : "Transação cancelada por limite de tempo";
+                        OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(motivo));
+                    }
 
-                // Protocolo Elgin: o cancelamento da coleta é informado à DLL enviando automacao_coleta_retorno = "9"
-                var enviandoCancelamento = _fluxoRequest.ColetaRetorno == _coletaCancelar;
-                if (enviandoCancelamento) enviosCancelamento++;
+                    // Protocolo Elgin: o cancelamento da coleta é informado à DLL enviando automacao_coleta_retorno = "9"
+                    var enviandoCancelamento = _fluxoRequest.ColetaRetorno == _coletaCancelar;
+                    if (enviandoCancelamento) enviosCancelamento++;
 
-                var payload = _fluxoRequest.Serialize();
-                retornoFluxo = tipoFluxo switch
-                {
-                    TipoFluxo.Pagamento => _library.RealizarPagamentoTEF(codigoOperacao, payload, false),
-                    TipoFluxo.PagamentoPix => _library.RealizarPixTEF(payload, false),
-                    TipoFluxo.Adm => _library.RealizarAdmTEF(codigoOperacao, payload, false),
-                    _ => throw new NotImplementedException("Sem implementação para o tipo selecionado"),
-                };
+                    var payload = _fluxoRequest.Serialize();
+                    retornoFluxo = tipoFluxo switch
+                    {
+                        TipoFluxo.Pagamento => _library.RealizarPagamentoTEF(codigoOperacao, payload, false),
+                        TipoFluxo.PagamentoPix => _library.RealizarPixTEF(payload, false),
+                        TipoFluxo.Adm => _library.RealizarAdmTEF(codigoOperacao, payload, false),
+                        _ => throw new NotImplementedException("Sem implementação para o tipo selecionado"),
+                    };
 
-                var fluxoCommand = FinalizaComando<BaseResponse<FluxoResponse>>(retornoFluxo);
+                    var fluxoCommand = FinalizaComando<BaseResponse<FluxoResponse>>(retornoFluxo);
 
-                if (tipoFluxo == TipoFluxo.PagamentoPix && retornoFluxo.Contains("QRCODE"))
-                    OnExibirQrCodePix.Raise(this, ExibirQrCodePixEventArgs.Map(fluxoCommand.Tef.MensagemResultado));
+                    if (tipoFluxo == TipoFluxo.PagamentoPix && retornoFluxo?.Contains("QRCODE") == true)
+                        OnExibirQrCodePix.Raise(this, ExibirQrCodePixEventArgs.Map(fluxoCommand?.Tef?.MensagemResultado));
 
-                if (fluxoCommand.IsNull() || fluxoCommand.Tef?.ColetaRetorno == _coletaCancelar)
-                    break;
-
-                if (enviandoCancelamento)
-                {
-                    // Após o "9", a coleta termina com tef.retorno ou automacao_coleta_retorno diferente de "0".
-                    // Se a DLL ainda pedir dados, reenvia o cancelamento sem abrir nova coleta, até o limite.
-                    if (ColetaEncerrada(fluxoCommand.Tef) || enviosCancelamento >= _maximoEnviosCancelamento)
+                    if (fluxoCommand.IsNull() || fluxoCommand.Tef?.ColetaRetorno == _coletaCancelar)
                         break;
 
-                    _fluxoRequest = new FluxoRequest {ColetaRetorno = _coletaCancelar, ColetaSequencial = fluxoCommand.Tef.ColetaSequencial.TrimVip()};
-                    continue;
-                }
+                    if (enviandoCancelamento)
+                    {
+                        // Após o "9", a coleta termina com tef.retorno ou automacao_coleta_retorno diferente de "0".
+                        // Se a DLL ainda pedir dados, reenvia o cancelamento sem abrir nova coleta, até o limite.
+                        if (ColetaEncerrada(fluxoCommand.Tef) || enviosCancelamento >= _maximoEnviosCancelamento)
+                            break;
 
-                // Coleta recusada pelo operador (ColetaRetorno = "9") segue para envio na próxima iteração
-                _fluxoRequest = ObterNovoFluxoRequest(fluxoCommand, tipoFluxo);
-                if (_fluxoRequest.IsNull())
-                {
-                    OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(fluxoCommand?.Tef.MensagemResultado));
-                    break;
-                }
+                        _fluxoRequest = new FluxoRequest {ColetaRetorno = _coletaCancelar, ColetaSequencial = fluxoCommand.Tef.ColetaSequencial.TrimVip()};
+                        continue;
+                    }
 
-                var mensagem = _fluxoRequest.ColetaRetorno == _coletaCancelar ? "Operação cancelada pelo operador" : fluxoCommand?.Tef.MensagemResultado;
-                OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(mensagem));
+                    // Coleta recusada pelo operador (ColetaRetorno = "9") segue para envio na próxima iteração
+                    _fluxoRequest = ObterNovoFluxoRequest(fluxoCommand, tipoFluxo);
+                    if (_fluxoRequest.IsNull())
+                    {
+                        OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(fluxoCommand?.Tef?.MensagemResultado));
+                        break;
+                    }
+
+                    var mensagem = _fluxoRequest.ColetaRetorno == _coletaCancelar ? "Operação cancelada pelo operador" : fluxoCommand?.Tef?.MensagemResultado;
+                    OnMensagemUsuario.Raise(this, MensagemUsuarioEventArgs.Novo(mensagem));
+                }
+            }
+            finally
+            {
+                AguardandoComando = false;
+                _fluxoRequest = null;
+                _cancelarTransacao = false;
             }
 
-            AguardandoComando = false;
-
-            _fluxoRequest = null;
-            _cancelarTransacao = false;
-
-            var response = FinalizaComando<BaseResponse<TransacaoResponse>>(retornoFluxo);
-            return response;
+            // O retorno já foi notificado em OnMensagemRetorno dentro do loop: desserializa sem disparar o evento novamente
+            var response = retornoFluxo.Deserialize<BaseResponse<TransacaoResponse>>();
+            return response ?? CriarErro(9, "Não foi possível obter o retorno da operação");
         }
 
         /// <summary>
@@ -600,7 +639,9 @@ namespace Vip.ElginTEF
         {
             var retorno = response.Deserialize<T>();
 
-            var e = new MensagemRetornoEventArgs(retorno?.Codigo, retorno?.DescricaoRetorno);
+            // Mensagem devolvida pela DLL (ex.: "Sucesso"); a descrição do código é apenas o fallback
+            var mensagem = retorno?.Mensagem.IsNotNullOrEmpty() == true ? retorno.Mensagem : retorno?.DescricaoRetorno;
+            var e = new MensagemRetornoEventArgs(retorno?.Codigo, mensagem);
             OnMensagemRetorno.Raise(this, e);
             AguardandoComando = false;
             return retorno;
@@ -608,8 +649,42 @@ namespace Vip.ElginTEF
 
         private string ObterInformacaoColeta(ReceberInformacaoEventArgs args)
         {
+            // Descarta a resposta anterior: um handler que não responde não pode reenviar a coleta passada
+            InformacaoColeta = null;
             OnReceberInformacao.Raise(this, args);
             return InformacaoColeta;
+        }
+
+        /// <summary>
+        ///     Zera os dados da operação anterior para que não vazem para a próxima operação do mesmo serviço.
+        /// </summary>
+        private void LimparDadosOperacao()
+        {
+            _parcelasPagamento = 1;
+            _dataTransacao = null;
+            _nsuTransacao = null;
+            _valorTransacao = null;
+            _cancelarTransacao = false;
+            InformacaoColeta = null;
+        }
+
+        private static BaseResponse<TransacaoResponse> CriarErro(int codigo, string mensagem)
+        {
+            var erroResponse = new BaseResponse<TransacaoResponse>();
+            erroResponse.SetarErro(codigo, mensagem);
+            return erroResponse;
+        }
+
+        private static string ComplementarMensagem(string mensagem, string detalhe)
+        {
+            return detalhe.IsNullOrEmpty() ? mensagem : $"{mensagem}: {detalhe.TrimVip()}";
+        }
+
+        private static string ObterMensagemErro(BaseResponse<FluxoResponse> command, string mensagemPadrao)
+        {
+            var mensagem = command?.Tef?.MensagemResultado;
+            if (mensagem.IsNullOrEmpty()) mensagem = command?.Mensagem;
+            return mensagem.IsNullOrEmpty() ? mensagemPadrao : mensagem;
         }
 
         #endregion

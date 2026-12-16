@@ -24,7 +24,7 @@ public class MensagemUsuarioEventArgs : EventArgs
 
     public static MensagemUsuarioEventArgs Novo(string mensagem)
     {
-        if (mensagem.Contains("QRCODE;"))
+        if (mensagem?.Contains("QRCODE;") == true)
             mensagem = "Aguardando leitura do QRCode";
 
         return new MensagemUsuarioEventArgs(mensagem);

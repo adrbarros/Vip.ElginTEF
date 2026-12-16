@@ -40,6 +40,19 @@ public class TransacaoResponse
     public bool PodeFinalizar => SePodeFinalizar();
     public bool HouveErro => SeHouveErro();
 
+    /// <summary>
+    ///     Resultado da TRANSAÇÃO informado pela Elgin (<c>tef.retorno</c>): 0 = sucesso com confirmação necessária,
+    ///     1 = sucesso, 2 a 9 = motivos de erro. É diferente de <see cref="BaseResponse.Codigo" />, que é o
+    ///     resultado da chamada/operação da biblioteca. Nulo quando <see cref="Retorno" /> está vazio ou inválido.
+    /// </summary>
+    public int? CodigoRetorno => int.TryParse(Retorno.TrimVip(), out var codigo) ? codigo : (int?) null;
+
+    /// <summary>
+    ///     Descrição oficial de <see cref="CodigoRetorno" />. Quando o código é nulo ou desconhecido, retorna
+    ///     "Problema desconhecido".
+    /// </summary>
+    public string DescricaoRetorno => BaseResponse.ObterDescricaoRetorno(CodigoRetorno ?? -1);
+
     public void RemoverPontuacaoCnpjCredenciadora()
     {
         CnpjCredenciadora = CnpjCredenciadora.TrimVip().Replace(".", "").Replace("-", "").Replace("/", "");

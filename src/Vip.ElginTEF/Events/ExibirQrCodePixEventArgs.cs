@@ -23,22 +23,29 @@ public class ExibirQrCodePixEventArgs : EventArgs
 
     public static ExibirQrCodePixEventArgs Map(string resultado)
     {
-        var qrCode = "";
-        var retorno = resultado.Split(';');
-        if (retorno.Length > 0)
-            qrCode = retorno[1];
+        // Formato oficial: QRCODE;[hex];[base64]. Mensagem fora do formato resulta em QrCode nulo
+        var retorno = resultado?.Split(';');
+        var qrCode = retorno?.Length > 1 ? retorno[1] : null;
 
         return new ExibirQrCodePixEventArgs(StringToByteArray(qrCode));
     }
 
     private static byte[] StringToByteArray(string hex)
     {
-        var numberChars = hex.Length;
-        var bytes = new byte[numberChars / 2];
-        for (var i = 0; i < numberChars; i += 2)
-            bytes[i / 2] = Convert.ToByte(hex.Substring(i, 2), 16);
+        if (string.IsNullOrEmpty(hex) || hex.Length % 2 != 0) return null;
 
-        return bytes;
+        try
+        {
+            var bytes = new byte[hex.Length / 2];
+            for (var i = 0; i < hex.Length; i += 2)
+                bytes[i / 2] = Convert.ToByte(hex.Substring(i, 2), 16);
+
+            return bytes;
+        }
+        catch (Exception ex) when (ex is FormatException || ex is ArgumentException || ex is OverflowException)
+        {
+            return null;
+        }
     }
 
     #endregion
