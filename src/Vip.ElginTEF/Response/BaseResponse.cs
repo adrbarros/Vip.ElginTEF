@@ -33,7 +33,12 @@ public class BaseResponse : IBaseResponse
 
     private string ObterDescricaoRetorno()
     {
-        return Codigo switch
+        return ObterDescricaoRetorno(Codigo);
+    }
+
+    internal static string ObterDescricaoRetorno(int codigo)
+    {
+        return codigo switch
         {
             0 => "Sucesso, confirmação necessária",
             1 => "Sucesso",

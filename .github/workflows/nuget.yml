@@ -7,26 +7,29 @@ on:
         description: "É beta? (digite -beta)"
         required: false
 
+permissions:
+  contents: read
+  id-token: write # necessário para o Trusted Publishing (OIDC) do NuGet.org
+
 env:
-  ACTIONS_ALLOW_UNSECURE_COMMANDS: true
   # Stop wasting time caching packages
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
   # Disable sending usage data to Microsoft
-  DOTNET_CLI_TELEMETRY_OPTOUT: false
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
 
 jobs:
   deploy-package:
     runs-on: ubuntu-latest
 
     steps:
-      - name: "Checkout branch develop"
-        uses: actions/checkout@main
+      - name: "Checkout branch"
+        uses: actions/checkout@v4
 
       - name: "Set Project Version"
-        run: echo ::set-env name=VERSION_PROJECT::1.0.${GITHUB_RUN_NUMBER}
+        run: echo "VERSION_PROJECT=1.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
 
       - name: "Set Package Version"
-        run: echo ::set-env name=VERSION_PACKAGE::${VERSION_PROJECT}${{ github.event.inputs.typeBuild }}
+        run: echo "VERSION_PACKAGE=${VERSION_PROJECT}${{ github.event.inputs.typeBuild }}" >> "$GITHUB_ENV"
 
       - name: "Variables Test"
         run: |
@@ -34,18 +37,22 @@ jobs:
           echo Version2: $VERSION_PACKAGE
 
       - name: "Setup .NET"
-        uses: actions/setup-dotnet@v3
+        uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: "7.0.x"
-          
-      - name: Restore dependencies
-        run: dotnet restore ./src/Vip.ElginTEF/Vip.ElginTEF.csproj --force
+          dotnet-version: "9.0.x"
 
+      # Somente a biblioteca: a Demo é WinForms/net48 (Windows) e não há projeto de testes
       - name: Build Project
         run: dotnet build ./src/Vip.ElginTEF/Vip.ElginTEF.csproj --configuration Release -p:Version=$VERSION_PROJECT
 
       - name: Create Package
         run: dotnet pack ./src/Vip.ElginTEF/Vip.ElginTEF.csproj --configuration Release -p:Version=$VERSION_PACKAGE
 
+      - name: NuGet login (Trusted Publishing)
+        uses: NuGet/login@v1
+        id: nuget-login
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
       - name: Publish Package
-        run: dotnet nuget push ./src/Vip.ElginTEF/bin/Release/*.nupkg -s https://api.nuget.org/v3/index.json -k ${{ secrets.NUGET_TOKEN }}
+        run: dotnet nuget push ./src/Vip.ElginTEF/bin/Release/*.nupkg --source https://api.nuget.org/v3/index.json --api-key ${{ steps.nuget-login.outputs.NUGET_API_KEY }}

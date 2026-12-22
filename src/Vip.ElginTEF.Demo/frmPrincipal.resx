@@ -1,64 +1,5 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
-  <!-- 
-    Microsoft ResX Schema 
-    
-    Version 2.0
-    
-    The primary goals of this format is to allow a simple XML format 
-    that is mostly human readable. The generation and parsing of the 
-    various data types are done through the TypeConverter classes 
-    associated with the data types.
-    
-    Example:
-    
-    ... ado.net/XML headers & schema ...
-    <resheader name="resmimetype">text/microsoft-resx</resheader>
-    <resheader name="version">2.0</resheader>
-    <resheader name="reader">System.Resources.ResXResourceReader, System.Windows.Forms, ...</resheader>
-    <resheader name="writer">System.Resources.ResXResourceWriter, System.Windows.Forms, ...</resheader>
-    <data name="Name1"><value>this is my long string</value><comment>this is a comment</comment></data>
-    <data name="Color1" type="System.Drawing.Color, System.Drawing">Blue</data>
-    <data name="Bitmap1" mimetype="application/x-microsoft.net.object.binary.base64">
-        <value>[base64 mime encoded serialized .NET Framework object]</value>
-    </data>
-    <data name="Icon1" type="System.Drawing.Icon, System.Drawing" mimetype="application/x-microsoft.net.object.bytearray.base64">
-        <value>[base64 mime encoded string representing a byte array form of the .NET Framework object]</value>
-        <comment>This is a comment</comment>
-    </data>
-                
-    There are any number of "resheader" rows that contain simple 
-    name/value pairs.
-    
-    Each data row contains a name, and value. The row also contains a 
-    type or mimetype. Type corresponds to a .NET class that support 
-    text/value conversion through the TypeConverter architecture. 
-    Classes that don't support this are serialized and stored with the 
-    mimetype set.
-    
-    The mimetype is used for serialized objects, and tells the 
-    ResXResourceReader how to depersist the object. This is currently not 
-    extensible. For a given mimetype the value must be set accordingly:
-    
-    Note - application/x-microsoft.net.object.binary.base64 is the format 
-    that the ResXResourceWriter will generate, however the reader can 
-    read any of the formats listed below.
-    
-    mimetype: application/x-microsoft.net.object.binary.base64
-    value   : The object must be serialized with 
-            : System.Runtime.Serialization.Formatters.Binary.BinaryFormatter
-            : and then encoded with base64 encoding.
-    
-    mimetype: application/x-microsoft.net.object.soap.base64
-    value   : The object must be serialized with 
-            : System.Runtime.Serialization.Formatters.Soap.SoapFormatter
-            : and then encoded with base64 encoding.
-
-    mimetype: application/x-microsoft.net.object.bytearray.base64
-    value   : The object must be serialized into a byte array 
-            : using a System.ComponentModel.TypeConverter
-            : and then encoded with base64 encoding.
-    -->
   <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
     <xsd:import namespace="http://www.w3.org/XML/1998/namespace" />
     <xsd:element name="root" msdata:IsDataSet="true">
@@ -118,22 +59,6 @@
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
   <assembly alias="System.Drawing" name="System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a" />
-  <data name="btnLimpar.BackgroundImage" type="System.Drawing.Bitmap, System.Drawing" mimetype="application/x-microsoft.net.object.bytearray.base64">
-    <value>
-        iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAAABGdBTUEAALGPC/xhBQAAAlVJREFUSEvt
-        kU1IVFEUx9/M+N6bvohaFG6KWrlsW5RPK+wLYq7T9EGLKKKFiyjctEiLLIo2BUVUq4xCSWJy7rumyDDz
-        pqhW0SYq3RT6JqOINEe0ue/9o1HH55knOq39weFd7jnn/z/vXEVZpBx4Vqa4LZP0fiHURkTUYOJbNRNX
-        aa4It+WLhC2twnlQHuBZ+YbW+LGF9awxmPhuMAGDiSGa94VnsY7b8hC998Nggk+Jw6jvaqL5EhJD2GBm
-        nTP/vjRHMSLiSFGcmb83x7pX05oSuJ3v47YEt/Mfac7Ljv2daw3W9WPaoIaJm7TGF27L/imDTzS3M9a7
-        0mDieA0Tu2sj4vHM9EJujZobab0vc61oW313pcHE4My+xWhx+oho99aWDVJKRcOx63HPxJ4wR2qj5i7a
-        s2DwUlkxfiP4Odek4G1z1cC+WPtwiUlEfKmr61lGe+cFmbABS/+Qb6tA7oKC3HkFoxeD7tPGPf3b6xN5
-        r0l19Ple2j8LvFKWIK3FkNEOw9LOwdJew9IxHW5Sh4yryDVPGo20aBPXTp3u87zDJqpZAtJ6h1e0GOmp
-        sHQ4nSom7oYwdiVQMPrasupX44nLvVTLF2SWViId/jlrclOFy9USUyehYuzSpMn4veBZqjUnTqvaIG8H
-        HHkrAHk/CPdZqThSM3/mCs2kGvMCrh1FUs/5CRPDYSTD62n/gkBKq0JKf4ekBjehwnkUgvMwVHyLQmTC
-        J2lfWeCJslw+CHXIO4E/bpyuSmsFlADt+S/QpeiwtINIh9tg6QPI6Cm8VzRat0jZ/AXNMMNQysB4tQAA
-        AABJRU5ErkJggg==
-</value>
-  </data>
   <data name="$this.Icon" type="System.Drawing.Icon, System.Drawing" mimetype="application/x-microsoft.net.object.bytearray.base64">
     <value>
         AAABAAgAICAQAAEABADoAgAAhgAAABAQEAABAAQAKAEAAG4DAAAwMAAAAQAIAKgOAACWBAAAICAAAAEA
